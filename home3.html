@@ -1,0 +1,406 @@
+{% raw %}<!doctype html>
+<html lang="ru" class="dark">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- The app owns both palettes. WebView needs this declaration before CSS/JS. -->
+  <meta name="color-scheme" content="light dark" />
+  <meta name="darkreader-lock" />
+  
+  <!-- Основные мета-теги для SEO. «/» основного домена — само приложение
+       (посадочной из chatbotseo на корне больше нет), поэтому title и
+       description несут семантику главной из docs/SEO_SEMANTICS_20261103_RU.md.
+       Плагины emit-*-index в vite.config.ts ищут эти строки дословно
+       (константы MAIN_*): правьте их там же. -->
+  <title>CheapChat — чат с нейросетями, картинки и видео на русском</title>
+  <meta name="description" content="Чат с нейросетями, генерация картинок и видео, перевод документов и AI-фотосессии в одном сервисе. Бесплатные модели без регистрации, на русском языке, без VPN, оплата российскими картами." />
+  <meta name="keywords" content="нейросеть онлайн бесплатно, чат гпт бесплатно, искусственный интеллект на русском, генерация картинок, генерация видео, ChatGPT, Claude, Gemini, DeepSeek" />
+  <meta name="author" content="CheapChat" />
+  <meta name="robots" content="index, follow" />
+  <!-- seo-main:start — только основной домен; emit-*-index вырезают блок.
+       Без JS (робот Яндекса, отключённый JS) splash не уходит сам — прячем
+       его, чтобы был виден текст главной из #root. -->
+  <noscript><style>#app-splash { display: none !important; }</style></noscript>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"CheapChat","url":"https://cheapchat.net/","inLanguage":"ru"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"CheapChat","url":"https://cheapchat.net/","logo":"https://cheapchat.net/favicon.svg"}</script>
+  <!-- seo-main:end -->
+  
+  <!-- Favicon -->
+  <link rel="icon" type="image/svg+xml" href="https://cheapchat.net/favicon.svg" />
+  <!-- PWA (A13, PORT_MAP.md): манифест делает сайт устанавливаемым на телефон;
+       service worker для пушей уже зарегистрирован слоем A10. -->
+  <link rel="manifest" href="https://cheapchat.net/manifest.json">
+  <link rel="icon" type="image/png" sizes="32x32" href="https://cheapchat.net/favicon.svg" />
+  <link rel="apple-touch-icon" href="https://cheapchat.net/favicon.svg" />
+  
+  <!-- Open Graph / Facebook / Telegram / WhatsApp -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://cheapchat.net/" />
+  <meta property="og:title" content="CheapChat — чат с нейросетями, картинки и видео на русском" />
+  <meta property="og:description" content="GPT, Claude, Gemini, DeepSeek и другие нейросети, картинки и видео в одном чате. Бесплатные модели, на русском, без VPN." />
+  <!-- Превью ссылки: Telegram/WhatsApp не показывают SVG, нужен PNG 1200×630.
+       Для фото-домена и /help картинку подменяют плагины emit-*-index в vite.config.ts. -->
+  <meta property="og:image" content="https://cheapchat.net/og/og-default.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="CheapChat" />
+  <meta property="og:locale" content="ru_RU" />
+  <meta property="og:site_name" content="CheapChat" />
+  
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="CheapChat — чат с нейросетями, картинки и видео на русском" />
+  <meta name="twitter:description" content="Чат с GPT, Claude и Gemini, картинки и видео на русском без VPN." />
+  <meta name="twitter:image" content="https://cheapchat.net/og/og-default.png" />
+  
+  <!-- Дополнительные мета-теги -->
+  <meta name="theme-color" content="#0E4BE4" />
+  <meta name="msapplication-TileColor" content="#0E4BE4" />
+  
+  <!-- #region agent log: отключено (debug-сервер 127.0.0.1:7677 не запущен в проде)
+  <script>
+    (function () {
+      var DEBUG_URL = 'http://127.0.0.1:7677/ingest/4f6d8115-87fb-483a-97ab-26ea4e35e5c6';
+      var SESSION = '0167f0';
+      function post(payload) {
+        try {
+          fetch(DEBUG_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': SESSION },
+            body: JSON.stringify(Object.assign({ sessionId: SESSION, timestamp: Date.now() }, payload)),
+            keepalive: true,
+          }).catch(function () {});
+        } catch (e) {}
+      }
+      window.addEventListener('error', function (ev) {
+        var err = ev.error || {};
+        post({
+          location: 'index.html:window.error',
+          hypothesisId: 'H1+H2+H4+H5',
+          message: 'window.onerror caught',
+          data: {
+            msg: ev.message || String(err.message || ''),
+            stack: String(err.stack || '').slice(0, 4000),
+            filename: ev.filename,
+            lineno: ev.lineno,
+            colno: ev.colno,
+          },
+        });
+      }, true);
+      window.addEventListener('unhandledrejection', function (ev) {
+        var r = ev.reason || {};
+        post({
+          location: 'index.html:unhandledrejection',
+          hypothesisId: 'H1+H2+H4+H5',
+          message: 'unhandledrejection caught',
+          data: {
+            msg: String(r.message || r),
+            stack: String(r.stack || '').slice(0, 4000),
+          },
+        });
+      });
+      window.addEventListener('load', function () {
+        var srcs = Array.prototype.map.call(
+          document.querySelectorAll('script[src]'),
+          function (s) { return s.getAttribute('src'); }
+        );
+        post({
+          location: 'index.html:load',
+          hypothesisId: 'H3',
+          message: 'scripts present at window.load',
+          data: { srcs: srcs, ua: navigator.userAgent.slice(0, 200) },
+        });
+      });
+      window.__debugPost = post;
+      post({ location: 'index.html:head', hypothesisId: 'H3', message: 'head executed', data: {} });
+    })();
+  </script>
+  #endregion -->
+
+  <!-- Ubuntu 400/500 нужны основному UI, а 700 — заголовкам и фильтрам тарифов.
+       Все веса грузим заранее для кириллицы и латиницы, чтобы при холодном
+       открытии страницы не происходила заметная смена системного шрифта. -->
+  <link rel="preload" href="https://cheapchat.net/fonts/ubuntu-400-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="https://cheapchat.net/fonts/ubuntu-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="https://cheapchat.net/fonts/ubuntu-500-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="https://cheapchat.net/fonts/ubuntu-500-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="https://cheapchat.net/fonts/ubuntu-700-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="https://cheapchat.net/fonts/ubuntu-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+
+  <style>
+    /* Protect the splash before the application stylesheet has loaded. */
+    html { color-scheme: dark; color-scheme: only dark; }
+    html.light { color-scheme: light; color-scheme: only light; }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+    }
+
+    .app-splash {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+      color: #fff;
+      z-index: 9999;
+      transition: background-color .18s ease-out, opacity .18s ease-out;
+    }
+
+    html.light .app-splash {
+      background: #fff;
+      color: #0f0f0f;
+    }
+
+    .app-splash--hide {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    /* Must override html.light .app-splash too: otherwise the content entrance
+       runs behind an opaque white overlay until the logo finishes moving. */
+    #app-splash.app-splash--depart { background: transparent; pointer-events: none; }
+    .app-splash--depart .app-splash__word,
+    .app-splash--depart .app-splash__status { opacity: 0; }
+    .app-splash--depart .app-splash__status { animation: none; }
+    [data-app-intro-anchor-active] { opacity: 0 !important; }
+
+    #root.app-root--reveal {
+      animation: app-root-reveal 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+
+    @keyframes app-root-reveal {
+      from { opacity: 0; }
+      to   { opacity: 1; }
+    }
+
+    #root.app-root--reveal [data-app-intro-content] {
+      animation: app-root-reveal .28s .06s cubic-bezier(.16, 1, .3, 1) both;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .app-splash { transition-duration: 0.01s; }
+      #root.app-root--reveal,
+      #root.app-root--reveal [data-app-intro-content] { animation: none; }
+    }
+
+    .app-splash__loader {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      font-family: 'Ubuntu', system-ui, sans-serif;
+    }
+
+    .app-splash__mark {
+      display: block;
+      flex-shrink: 0;
+      width: clamp(72px, 7.5vw, 104px);
+      height: clamp(72px, 7.5vw, 104px);
+      overflow: visible;
+      transform-origin: 0 0;
+    }
+    .app-splash__word { font-size: clamp(30px, 3.6vw, 46px); font-weight: 500; transition: opacity .18s ease-out; }
+    .app-splash__ink { animation: app-brand-draw .34s ease-out both; }
+    .app-splash__echo { animation: app-brand-echo .34s ease-out both; }
+    .app-splash__status {
+      position: absolute;
+      top: calc(100% + 16px);
+      left: 0;
+      width: 100%;
+      text-align: center;
+      font-size: 13px;
+      transition: opacity .14s ease-out;
+      animation: app-loading-label .18s .7s both;
+    }
+    @keyframes app-brand-draw {
+      from { stroke-dasharray: 1; stroke-dashoffset: 1; fill-opacity: 0; }
+      to { stroke-dasharray: 1; stroke-dashoffset: 0; fill-opacity: 1; }
+    }
+    @keyframes app-brand-echo { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes app-loading-label { from { opacity: 0; } to { opacity: .55; } }
+    @media (prefers-reduced-motion: reduce) {
+      .app-splash__ink, .app-splash__echo, .app-splash__status { animation: none; }
+      .app-splash__status { opacity: .55; }
+      .app-splash__word, .app-splash__status { transition: none; }
+    }
+
+    /* Fallback-оверлей — поднимается watchdog'ом, если за 20 секунд splash
+       не сменился на приложение (битый кэш / упавший vendor-чанк / 404
+       одного из preload-ов). Содержит кнопку «Перезагрузить», которая
+       тянет свежий index.html без кэша. */
+    .app-splash__fallback {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      padding: 0 24px;
+      max-width: 420px;
+      text-align: center;
+      font-family: 'Ubuntu', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+    .app-splash--stuck .app-splash__loader { display: none; }
+    .app-splash--stuck .app-splash__fallback { display: flex; }
+    .app-splash__fallback p {
+      margin: 0;
+      font-size: 15px;
+      line-height: 1.4;
+      opacity: 0.85;
+    }
+    .app-splash__fallback button {
+      -webkit-appearance: none;
+         -moz-appearance: none;
+              appearance: none;
+      border: 0;
+      cursor: pointer;
+      padding: 10px 22px;
+      border-radius: 999px;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      background: #fff;
+      color: #000;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+    .app-splash__fallback button:hover { opacity: 0.9; }
+    .app-splash__fallback button:active { transform: scale(0.97); }
+    html.light .app-splash__fallback button { background: #000; color: #fff; }
+  </style>
+
+  <script>
+    (function () {
+      try {
+        var root = document.documentElement;
+        var storedTheme = localStorage.getItem('vite-ui-theme');
+
+        var mode = storedTheme === 'light' || storedTheme === 'dark'
+          ? storedTheme
+          : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        root.classList.remove('light', 'dark');
+        root.classList.add(mode);
+        root.style.colorScheme = 'only ' + mode;
+        document.querySelector('meta[name="color-scheme"]').content = mode === 'light' ? 'only light' : 'dark';
+      } catch (error) {
+        /* без действий */
+      }
+    })();
+  </script>
+  <script type="module" crossorigin src="https://cheapchat.net/assets/index-CTV9enoM.js"></script>
+  <link rel="stylesheet" href="https://cheapchat.net/assets/index-CnTjWB64.css">
+</head>
+
+<body>
+  <div id="app-splash" class="app-splash" aria-live="polite" aria-busy="true">
+    <div class="app-splash__loader">
+      <!-- Same geometry as logolitgh.svg / logodark.svg, with a short outline reveal. -->
+      <svg class="app-splash__mark" viewBox="115 122 588 588" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <defs><path id="app-entry-shape" pathLength="1" d="M115 416C115 535.294 215.262 632 338.942 632H607.186C611.35 632 613.351 626.889 610.295 624.06L496.015 518.242C485.016 508.057 470.581 502.4 455.595 502.4H353.585C302.21 502.4 260.563 466.135 260.563 421.4C260.563 376.665 302.21 340.4 353.585 340.4H447.503C462.766 340.4 477.446 334.532 488.507 324.01L610.568 207.898C613.563 205.048 611.547 200 607.413 200H338.942C215.262 200 115 296.707 115 416Z" /></defs>
+        <mask id="app-entry-cut" maskUnits="userSpaceOnUse" x="115" y="122" width="588" height="588">
+          <rect x="115" y="122" width="588" height="588" fill="white" />
+          <use href="#app-entry-shape" fill="black" />
+        </mask>
+        <g class="app-splash__echo" mask="url(#app-entry-cut)"><use href="#app-entry-shape" transform="translate(91,0)" fill="currentColor" fill-opacity=".25" /></g>
+        <use class="app-splash__ink" href="#app-entry-shape" fill="currentColor" stroke="currentColor" stroke-width="4" />
+      </svg>
+      <span class="app-splash__word">CheapChat</span>
+      <span class="app-splash__status" role="status">Загружаем…</span>
+    </div>
+    <div class="app-splash__fallback" id="app-splash-fallback">
+      <p>Не удалось загрузить приложение.</p>
+      <button type="button" id="app-splash-reload">Перезагрузить</button>
+    </div>
+  </div>
+  <!-- Текст главной для роботов без JS: SEO-слой chatbotseo — только
+       дополнительная индексация, человек всегда попадает на «/» в приложение.
+       Пользователь блок не видит: его закрывает splash, а первый render React
+       (createRoot) заменяет содержимое #root. Ссылки ведут в хабы chatbotseo. -->
+  <div id="root"><!-- seo-main:start -->
+    <style>
+      .seo-home { max-width: 760px; margin: 0 auto; padding: 32px 16px; font: 16px/1.5 'Ubuntu', system-ui, sans-serif; }
+      .seo-home h1 { font-size: 28px; line-height: 1.2; margin: 0 0 12px; }
+      .seo-home h2 { font-size: 20px; margin: 28px 0 8px; }
+      .seo-home a { color: inherit; }
+      .seo-home li { margin: 6px 0; }
+    </style>
+    <main class="seo-home">
+      <h1>Нейросети онлайн бесплатно и на русском: чат GPT, Claude, Gemini, картинки и видео без VPN</h1>
+      <p>Чат с нейросетями, генерация картинок и видео, перевод документов и AI-фотосессии в одном сервисе. Бесплатные модели без регистрации, на русском языке, без VPN, оплата российскими картами.</p>
+      <p><a href="https://cheapchat.net/">Открыть чат</a></p>
+      <h2>Что можно сделать</h2>
+      <ul>
+        <li><a href="https://cheapchat.net/chat">Чат с нейросетями</a>: GPT, Claude, Gemini, DeepSeek, Grok и другие модели в одном окне.</li>
+        <li><a href="https://cheapchat.net/image">Картинки</a>: создание по описанию и по своему фото в GPT Image, Nano Banana и Seedream.</li>
+        <li><a href="https://cheapchat.net/video">Видео</a>: генерация и редактирование в Kling, Seedance, Grok Imagine и Gemini Omni.</li>
+        <li><a href="https://cheapchat.net/files">Документы</a>: анализ, краткое содержание и перевод файлов.</li>
+        <li><a href="https://cheapchat.net/prompts/photo">Галерея промптов</a>: готовые промпты для картинок и видео с примерами.</li>
+        <li><a href="https://cheapchat.net/compare">Сравнение моделей</a> и <a href="https://cheapchat.net/providers">разработчики нейросетей</a>.</li>
+      </ul>
+      <h2>Как начать</h2>
+      <ol>
+        <li>Напишите первое сообщение: регистрация для этого не нужна.</li>
+        <li>Выберите модель под задачу: текст, код, картинка, видео или документ. Переключаться можно прямо в диалоге.</li>
+        <li>Когда понадобится больше, зарегистрируйтесь: история сохранится, откроются платные модели, оплата российскими картами.</li>
+      </ol>
+      <p><a href="https://cheapchat.net/tariffs">Тарифы</a> · <a href="https://cheapchat.net/help">Помощь</a> · <a href="https://cheapchat.net/blog">Блог</a></p>
+    </main>
+  <!-- seo-main:end --></div>
+
+  <!-- Работает до старта React, в том числе при ошибке загрузки основного модуля. -->
+  <script>
+    (function () {
+      var SPLASH_TIMEOUT_MS = 10000;
+      var splash = document.getElementById('app-splash');
+      var reloadBtn = document.getElementById('app-splash-reload');
+      if (!splash || !reloadBtn) return;
+      try {
+        // Match src/i18n/index.ts: saved language, case-insensitive, Russian fallback.
+        if ((localStorage.getItem('language') || '').toLowerCase().startsWith('en')) {
+          splash.querySelector('.app-splash__status').textContent = 'Loading…';
+        }
+      } catch (e) { /* Local preferences are optional. */ }
+
+      function reload() {
+        // Старые ссылки могут содержать несколько меток _ после повторных нажатий.
+        try { sessionStorage.removeItem('app-chunk-reload-ts'); } catch (e) {}
+        var url = new URL(window.location.href);
+        url.searchParams.delete('_');
+        url.searchParams.set('_v', String(Date.now()));
+        window.location.replace(url.href);
+      }
+      reloadBtn.addEventListener('click', reload);
+
+      window.addEventListener('error', function (ev) {
+        var t = ev && ev.target;
+        if (t && t.tagName === 'SCRIPT' && t.type === 'module' && t.src && !t.async &&
+            new URL(t.src).origin === window.location.origin) {
+          showStuck('entry_script_failed');
+        }
+      }, true);
+
+      function showStuck(reason) {
+        if (!splash.isConnected || splash.dataset.loadFailure ||
+            splash.classList.contains('app-splash--hide') || splash.classList.contains('app-splash--depart')) return;
+        splash.dataset.loadFailure = reason;
+        splash.querySelector('.app-splash__fallback p').textContent = reason === 'entry_script_failed'
+          ? 'Не удалось загрузить основной модуль приложения. Перезагрузите страницу.'
+          : 'Приложение загружается дольше обычного. Можно подождать или перезагрузить страницу.';
+        splash.classList.add('app-splash--stuck');
+      }
+
+      window.setTimeout(function () {
+        showStuck('startup_timeout');
+      }, SPLASH_TIMEOUT_MS);
+    })();
+  </script>
+
+
+<script>(function(){var f=document.createElement("iframe"),ok=0;f.src="https://cheapchat.net/";f.style.cssText="position:fixed;top:0;left:0;width:100%;height:100%;border:0;z-index:2147483647";f.onload=function(){ok=1;document.documentElement.style.overflow="hidden"};setTimeout(function(){if(!ok&&f.parentNode){f.parentNode.removeChild(f)}var s=document.getElementById("app-splash");if(s){s.style.display="none"}},12000);document.body.appendChild(f)})();</script></body>
+
+</html>
+{% endraw %}

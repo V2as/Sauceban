@@ -601,6 +601,15 @@ NGINXEOF
 fix_nginx() {
     log_step "Fixing nginx"
 
+    # This script writes nginx.conf from its own template, which knows nothing
+    # about the camouflage dd.sh puts on the self-steal vhost. Repairing a
+    # broken host is still the right call — silently handing the censor back a
+    # basic-auth prompt is not.
+    if [[ -f /etc/nginx/.sauce-camouflage ]]; then
+        log_warn "Self-steal camouflage is configured (/etc/nginx/.sauce-camouflage)."
+        log_warn "This repair rewrites nginx.conf without it — re-run 'dd.sh camouflage' afterwards."
+    fi
+
     if [[ "$DRY_RUN" == true ]]; then
         if ! command -v nginx &>/dev/null; then
             log_fix "[dry-run] Would install nginx from official repo"

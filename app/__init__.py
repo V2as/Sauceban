@@ -18,6 +18,10 @@ app = FastAPI(
     version=__version__,
     docs_url="/docs" if DOCS else None,
     redoc_url="/redoc" if DOCS else None,
+    # openapi_url is served regardless of docs_url/redoc_url, so without this a
+    # DOCS=False panel still leaks the whole schema (and that it is Marzban) at
+    # /openapi.json. Gate it on DOCS too — None means the path is disabled.
+    openapi_url="/openapi.json" if DOCS else None,
 )
 
 scheduler = BackgroundScheduler(

@@ -2826,6 +2826,334 @@ log_clean_command() {
     esac
 }
 
+DEFAULT_MIRROR_ORIGIN="https://cheapchat.net"
+MIRROR_SCRIPT_NAME=".home-mirror.sh"
+MIRROR_CRON_TAG="# marzban-home-mirror"
+SAUCE_PY_DIR="/var/lib/marzban/sauce/py"
+
+# Replace a key in .env, or append it if it is not there yet.
+env_put() {
+    local key="$1" value="$2"
+    [ -f "$ENV_FILE" ] || return 1
+    sed -i "/^\s*${key}\s*=/d" "$ENV_FILE"
+    echo "${key}=\"${value}\"" >> "$ENV_FILE"
+}
+
+env_read() {
+    grep -E "^\s*$1\s*=" "$ENV_FILE" 2>/dev/null | head -1 \
+        | sed "s/^\s*$1\s*=\s*//" | tr -d '"'"'" | xargs || true
+}
+
+# Python imports one sitecustomize and no more, so this file cannot belong to
+# a single command: dd.sh patches the panel's runtime too. Both write this
+# same loader and then own only their own file under parts/.
+#
+# Kept byte-identical with the copy in dd.sh. The marker is what tells either
+# script that the loader already on disk understands parts/.
+write_shim_loader() {
+    mkdir -p "${SAUCE_PY_DIR}/parts"
+
+    if grep -q "SAUCE_SHIM_LOADER_V1" "${SAUCE_PY_DIR}/sitecustomize.py" 2>/dev/null; then
+        return 0
+    fi
+
+    cat > "${SAUCE_PY_DIR}/sitecustomize.py" <<'PYEOF'
+"""Entry point for the panel's runtime patches. SAUCE_SHIM_LOADER_V1
+
+Written by dd.sh (hide-docs) and by sauceme.sh (update-html --home-variant 3).
+Python imports one sitecustomize and no more, so neither command can own this
+file; each writes this loader and drops its own file into parts/ beside it.
+
+Everything here runs on every interpreter start inside the container, so it
+must never raise: a sitecustomize that throws is a panel that will not start.
+"""
+
+import os
+import runpy
+
+_parts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "parts")
+
+try:
+    _parts = sorted(n for n in os.listdir(_parts_dir) if n.endswith(".py"))
+except OSError:
+    _parts = []
+
+for _part in _parts:
+    try:
+        runpy.run_path(os.path.join(_parts_dir, _part))
+    except Exception:
+        pass
+PYEOF
+    chmod 644 "${SAUCE_PY_DIR}/sitecustomize.py"
+}
+
+# The template controls the body of the panel's answer and nothing else. These
+# two differences sit in the envelope, where a prober meets them before it
+# reads any markup.
+write_http_disguise_part() {
+    write_shim_loader
+    cat > "${SAUCE_PY_DIR}/parts/20-http.py" <<'PYEOF'
+"""Make the panel's response envelope match the site its home page mirrors.
+
+Written by sauceme.sh (update-html --home-variant 3). Idle unless
+SAUCE_SERVER_HEADER is set, so the file is harmless on a panel that does not
+mirror anything.
+"""
+
+import os
+
+_server = os.environ.get("SAUCE_SERVER_HEADER", "").strip().strip('"').strip("'")
+
+if _server:
+    try:
+        import uvicorn
+
+        _original_config_init = uvicorn.Config.__init__
+
+        def _config_init(self, *args, **kwargs):
+            # uvicorn writes its Server header underneath the application, so
+            # middleware cannot replace it — only its own config can.
+            kwargs["server_header"] = False
+            headers = list(kwargs.get("headers") or [])
+            headers.append(("server", _server))
+            kwargs["headers"] = headers
+            return _original_config_init(self, *args, **kwargs)
+
+        uvicorn.Config.__init__ = _config_init
+    except Exception:
+        pass
+
+    try:
+        import fastapi.routing
+
+        _original_route_init = fastapi.routing.APIRoute.__init__
+
+        def _route_init(self, path, *args, **kwargs):
+            _original_route_init(self, path, *args, **kwargs)
+            # Starlette answers HEAD on any GET route; FastAPI does not, which
+            # is why the panel root replies 405 where a site replies 200. Only
+            # the root is touched, because that is the path being compared.
+            if path == "/" and self.methods and "GET" in self.methods:
+                self.methods = set(self.methods) | {"HEAD"}
+
+        fastapi.routing.APIRoute.__init__ = _route_init
+    except Exception:
+        pass
+PYEOF
+    chmod 644 "${SAUCE_PY_DIR}/parts/20-http.py"
+}
+
+# Claim whatever the mirrored site claims, rather than a guess: the panel is
+# pretending to be that server, and the two answers sit side by side.
+enable_http_disguise() {
+    local origin="$1"
+    local server_header
+    server_header=$(curl -sI --max-time 20 "$origin/" 2>/dev/null \
+        | grep -i '^server:' | head -1 | cut -d: -f2- | tr -d '\r' | xargs)
+
+    if [ -z "$server_header" ]; then
+        colorized_echo yellow "Origin sent no Server header — leaving the panel's own headers alone."
+        return
+    fi
+
+    write_http_disguise_part
+    env_put "SAUCE_SERVER_HEADER" "$server_header"
+
+    local current_pp
+    current_pp=$(env_read PYTHONPATH)
+    if [ -z "$current_pp" ]; then
+        env_put "PYTHONPATH" "$SAUCE_PY_DIR"
+    elif [ "${current_pp#*"$SAUCE_PY_DIR"}" = "$current_pp" ]; then
+        env_put "PYTHONPATH" "${current_pp}:${SAUCE_PY_DIR}"
+    fi
+
+    colorized_echo green "Response headers now say: server: $server_header (HEAD / answers like the origin)"
+}
+
+# Leaving the panel claiming to be someone else's web server after the
+# operator has moved to a different home page would be a surprise, so the
+# disguise goes when the mirror does.
+remove_http_disguise() {
+    [ -f "${SAUCE_PY_DIR}/parts/20-http.py" ] || return 0
+    rm -f "${SAUCE_PY_DIR}/parts/20-http.py"
+    sed -i "/^\s*SAUCE_SERVER_HEADER\s*=/d" "$ENV_FILE" 2>/dev/null
+
+    # PYTHONPATH stays if dd.sh still has a part here; without it that part
+    # would stop loading too.
+    if [ -z "$(ls -A "${SAUCE_PY_DIR}/parts" 2>/dev/null)" ]; then
+        rm -f "${SAUCE_PY_DIR}/sitecustomize.py"
+        local current_pp
+        current_pp=$(env_read PYTHONPATH)
+        if [ "$current_pp" = "$SAUCE_PY_DIR" ]; then
+            sed -i "/^\s*PYTHONPATH\s*=/d" "$ENV_FILE" 2>/dev/null
+        fi
+    fi
+    colorized_echo green "Response header disguise removed."
+}
+
+# Variant 3 of the home page. Variants 1 and 2 are pages written to look like
+# something else; this one is not written at all, it is taken from the origin.
+# Whatever probes the panel root gets the origin's own markup, so there is no
+# imitation to find fault with.
+#
+# The refresher is written to disk instead of being inlined here because the
+# same build has to run again later from cron, and one implementation that
+# runs twice cannot drift from itself.
+write_home_mirror_script() {
+    local script_path="$1" origin="$2" dest="$3"
+
+    cat > "$script_path" <<EOF
+#!/usr/bin/env bash
+# Rebuilds the Marzban home page from a live origin.
+# Written by: marzban update-html --home --home-variant 3
+ORIGIN="$origin"
+DEST="$dest"
+EOF
+
+    cat >> "$script_path" <<'MIRROREOF'
+UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+tmp=$(mktemp) || exit 1
+out=$(mktemp) || exit 1
+trap 'rm -f "$tmp" "$out" "$out.boot"' EXIT
+
+curl -fsSL --max-time 30 -A "$UA" "$ORIGIN/" -o "$tmp" || exit 1
+
+# A truncated download or an error page must never replace a mirror that works.
+[ -s "$tmp" ] || exit 1
+grep -qi '</html>' "$tmp" || exit 1
+
+# The origin's assets and links are root-relative. Served from the panel's
+# domain they would resolve against the panel and 404, so they are made
+# absolute. A <base> tag would be shorter but it also redirects fragment-only
+# references, which breaks the SVG <use> in the origin's splash screen.
+sed -E "s#(href|src)=\"/([^/])#\1=\"${ORIGIN}/\2#g" "$tmp" > "$out" || exit 1
+
+# What a prober fetches is the markup above: the origin's own, byte for byte
+# apart from those absolute URLs. What a browser gets is the working site,
+# because this frame loads the origin on its own origin.
+#
+# Copied markup alone cannot boot the app: the origin ships it as a module
+# script marked crossorigin and serves no CORS headers, so a browser on
+# another domain refuses to execute it. The frame sidesteps that entirely,
+# and it also survives the origin renaming its assets, which a snapshot
+# cannot. If the frame does not load, it is dropped so the visitor sees the
+# markup the origin itself serves to clients without JS instead of a blank
+# page, and the origin's splash screen is cleared along with it.
+BOOT='<script>(function(){var f=document.createElement("iframe"),ok=0;f.src="'"$ORIGIN"'/";f.style.cssText="position:fixed;top:0;left:0;width:100%;height:100%;border:0;z-index:2147483647";f.onload=function(){ok=1;document.documentElement.style.overflow="hidden"};setTimeout(function(){if(!ok&&f.parentNode){f.parentNode.removeChild(f)}var s=document.getElementById("app-splash");if(s){s.style.display="none"}},12000);document.body.appendChild(f)})();</script>'
+
+# Spliced by offset rather than a regex substitution: the snippet contains
+# characters that both sed and awk's sub() would read as backreferences.
+awk -v boot="$BOOT" '
+    !done { p = index($0, "</body>")
+            if (p > 0) { printf "%s%s%s\n", substr($0, 1, p - 1), boot, substr($0, p); done = 1; next } }
+    { print }
+' "$out" > "$out.boot" || exit 1
+mv "$out.boot" "$out"
+
+# Jinja2 renders this file before serving it, and anything in the origin's
+# inline scripts that resembles a template expression would be evaluated or
+# would raise. raw turns the whole document back into literal text.
+mkdir -p "$(dirname "$DEST")"
+{ printf '%s' '{% raw %}'; cat "$out"; printf '%s' '{% endraw %}'; } > "$DEST.new" || exit 1
+mv "$DEST.new" "$DEST"
+MIRROREOF
+
+    chmod +x "$script_path"
+}
+
+# Jinja2 reloads a template when its mtime changes, so a refresh only has to
+# rewrite the file — no restart, nothing for a user mid-session to notice.
+schedule_home_mirror_refresh() {
+    local script_path="$1"
+    local temp_cron
+    temp_cron=$(mktemp)
+    crontab -l 2>/dev/null > "$temp_cron" || true
+    grep -v "$MIRROR_CRON_TAG" "$temp_cron" > "${temp_cron}.tmp" && mv "${temp_cron}.tmp" "$temp_cron"
+    echo "0 4 * * * bash $script_path >/dev/null 2>&1 $MIRROR_CRON_TAG" >> "$temp_cron"
+
+    if crontab "$temp_cron"; then
+        colorized_echo green "Mirror refresh scheduled: daily at 04:00"
+    else
+        colorized_echo red "Failed to schedule the mirror refresh."
+        colorized_echo yellow "The mirror will still work, but it will age as the origin changes."
+    fi
+    rm -f "$temp_cron"
+}
+
+# Switching to another variant must take the refresh job with it, or cron would
+# keep overwriting the template the operator just chose.
+remove_home_mirror_refresh() {
+    local quiet="${1:-}"
+    local temp_cron
+    temp_cron=$(mktemp)
+    crontab -l 2>/dev/null > "$temp_cron" || true
+
+    if grep -q "$MIRROR_CRON_TAG" "$temp_cron"; then
+        grep -v "$MIRROR_CRON_TAG" "$temp_cron" > "${temp_cron}.tmp" && mv "${temp_cron}.tmp" "$temp_cron"
+        if crontab "$temp_cron"; then
+            [ "$quiet" = "quiet" ] || colorized_echo green "Mirror refresh cron removed."
+        else
+            colorized_echo red "Failed to remove the mirror refresh cron."
+        fi
+    fi
+    rm -f "$temp_cron"
+}
+
+install_home_mirror() {
+    local templates_dir="$1" origin="$2" refresh="$3" github_raw="$4" disguise="$5"
+    local script_path="$templates_dir/$MIRROR_SCRIPT_NAME"
+    local dest="$templates_dir/home/index.html"
+
+    origin="${origin%/}"
+    # Built aside and only installed once it has produced a page: an origin
+    # that turns out to be unreachable must not replace a refresher that works.
+    write_home_mirror_script "$script_path.new" "$origin" "$dest"
+
+    colorized_echo blue "Building home page mirror of $origin ..."
+    if bash "$script_path.new"; then
+        mv "$script_path.new" "$script_path"
+        colorized_echo green "Home page updated: $dest (variant 3, mirror of $origin)"
+    else
+        rm -f "$script_path.new"
+        # The snapshot is only stale markup; the assets it points at are still
+        # fetched live by the visitor's browser, so a server without outbound
+        # access to the origin can still serve a working mirror.
+        colorized_echo yellow "Could not fetch $origin from this server."
+        colorized_echo blue "Falling back to the snapshot shipped with the script..."
+        # Downloaded aside and moved into place only once it is whole: a failed
+        # fallback must not leave the panel serving an empty home page.
+        local staged="$dest.download"
+        if curl -fsSL "$github_raw/home3.html" -o "$staged" && [ -s "$staged" ]; then
+            mv "$staged" "$dest"
+            colorized_echo green "Home page updated: $dest (variant 3, bundled snapshot)"
+            # Nothing can refresh a mirror of an origin this server cannot
+            # reach, and a cron left over from an earlier origin would quietly
+            # replace the snapshot that was just installed.
+            remove_home_mirror_refresh quiet
+            colorized_echo yellow "The snapshot ages with the origin: re-run this command once the server can reach it."
+        else
+            rm -f "$staged"
+            colorized_echo red "Failed to download home3.html — home page left unchanged."
+        fi
+        return
+    fi
+
+    if [ "$refresh" = true ]; then
+        schedule_home_mirror_refresh "$script_path"
+    else
+        remove_home_mirror_refresh quiet
+        colorized_echo yellow "No refresh cron installed: re-run this command after the origin changes."
+    fi
+
+    if [ "$disguise" = true ]; then
+        enable_http_disguise "$origin"
+    else
+        remove_http_disguise
+        colorized_echo yellow "Response headers left as they are: a probe still sees server: uvicorn."
+    fi
+}
+
 update_html_command() {
     check_running_as_root
 
@@ -2836,24 +3164,31 @@ update_html_command() {
         colorized_echo cyan "Usage: marzban update-html [options]"
         echo ""
         colorized_echo yellow "Options:"
-        echo "  --home               Update only the home page template"
-        echo "  --home-variant <1|2> Choose home page variant (default: 1)"
-        echo "                         1 = GloMart store disguise (home.html)"
-        echo "                         2 = Futuristic redirect to cheapchat.net (home2.html)"
-        echo "  --sub                Update only the subscription page template"
-        echo "  --all                Update both templates (default)"
-        echo "  --status             Show current template status"
-        echo "  -h, --help           Show this help message"
+        echo "  --home                 Update only the home page template"
+        echo "  --home-variant <1|2|3> Choose home page variant (default: 1)"
+        echo "                           1 = GloMart store disguise (home.html)"
+        echo "                           2 = Futuristic redirect to cheapchat.net (home2.html)"
+        echo "                           3 = Mirror of cheapchat.net: the panel root serves"
+        echo "                               the origin's own page, not a lookalike"
+        echo "  --home-origin <url>    Origin to mirror for variant 3 (default: $DEFAULT_MIRROR_ORIGIN)"
+        echo "  --no-mirror-refresh    Skip the daily refresh cron that variant 3 installs"
+        echo "  --no-header-disguise   Leave the panel's response headers saying uvicorn"
+        echo "  --sub                  Update only the subscription page template"
+        echo "  --all                  Update both templates (default)"
+        echo "  --status               Show current template status"
+        echo "  -h, --help             Show this help message"
         echo ""
         colorized_echo yellow "Templates:"
         echo "  home.html  -> $TEMPLATES_DIR/home/index.html  (variant 1, default)"
         echo "  home2.html -> $TEMPLATES_DIR/home/index.html  (variant 2, redirect)"
+        echo "  home3.html -> $TEMPLATES_DIR/home/index.html  (variant 3, mirror fallback)"
         echo "  sub.html   -> $TEMPLATES_DIR/subscription/index.html"
         echo ""
         colorized_echo yellow "Examples:"
         echo "  marzban update-html"
         echo "  marzban update-html --home"
         echo "  marzban update-html --home --home-variant 2"
+        echo "  marzban update-html --home --home-variant 3"
         echo "  marzban update-html --home-variant 2"
         echo "  marzban update-html --sub"
         echo "  marzban update-html --status"
@@ -2861,6 +3196,9 @@ update_html_command() {
 
     local action="all"
     local home_variant="1"
+    local home_origin="$DEFAULT_MIRROR_ORIGIN"
+    local mirror_refresh=true
+    local header_disguise=true
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -2869,14 +3207,32 @@ update_html_command() {
                 shift
             ;;
             --home-variant)
-                if [[ -n "$2" ]] && [[ "$2" =~ ^[12]$ ]]; then
+                if [[ -n "$2" ]] && [[ "$2" =~ ^[123]$ ]]; then
                     home_variant="$2"
                     shift 2
                 else
-                    colorized_echo red "Error: --home-variant requires 1 or 2"
+                    colorized_echo red "Error: --home-variant requires 1, 2 or 3"
                     update_html_usage
                     exit 1
                 fi
+            ;;
+            --home-origin)
+                if [[ -n "$2" ]] && [[ "$2" =~ ^https?:// ]]; then
+                    home_origin="$2"
+                    shift 2
+                else
+                    colorized_echo red "Error: --home-origin requires a URL, e.g. https://example.com"
+                    update_html_usage
+                    exit 1
+                fi
+            ;;
+            --no-mirror-refresh)
+                mirror_refresh=false
+                shift
+            ;;
+            --no-header-disguise)
+                header_disguise=false
+                shift
             ;;
             --sub)
                 action="sub"
@@ -2922,6 +3278,21 @@ update_html_command() {
         else
             colorized_echo yellow "  CUSTOM_TEMPLATES_DIRECTORY is NOT set in .env"
         fi
+
+        local mirror_cron
+        mirror_cron=$(crontab -l 2>/dev/null | grep "$MIRROR_CRON_TAG" || true)
+        if [ -n "$mirror_cron" ]; then
+            local mirror_origin
+            mirror_origin=$(grep -m1 '^ORIGIN=' "$TEMPLATES_DIR/$MIRROR_SCRIPT_NAME" 2>/dev/null | cut -d'"' -f2)
+            colorized_echo green "  Home mirror: variant 3, origin ${mirror_origin:-unknown}"
+            echo "    $mirror_cron"
+        fi
+
+        local disguised
+        disguised=$(env_read SAUCE_SERVER_HEADER)
+        if [ -n "$disguised" ] && [ -f "${SAUCE_PY_DIR}/parts/20-http.py" ]; then
+            colorized_echo green "  Response headers: server: $disguised"
+        fi
         return
     fi
 
@@ -2934,17 +3305,23 @@ update_html_command() {
     mkdir -p "$TEMPLATES_DIR/subscription"
 
     if [ "$action" = "home" ] || [ "$action" = "all" ]; then
-        local home_file="home.html"
-        local variant_label="GloMart store disguise"
-        if [ "$home_variant" = "2" ]; then
-            home_file="home2.html"
-            variant_label="Futuristic redirect to cheapchat.net"
-        fi
-        colorized_echo blue "Downloading home page template (variant $home_variant: $variant_label)..."
-        if curl -fsSL "$GITHUB_RAW/$home_file" -o "$TEMPLATES_DIR/home/index.html"; then
-            colorized_echo green "Home page updated: $TEMPLATES_DIR/home/index.html (variant $home_variant)"
+        if [ "$home_variant" = "3" ]; then
+            install_home_mirror "$TEMPLATES_DIR" "$home_origin" "$mirror_refresh" "$GITHUB_RAW" "$header_disguise"
         else
-            colorized_echo red "Failed to download $home_file"
+            local home_file="home.html"
+            local variant_label="GloMart store disguise"
+            if [ "$home_variant" = "2" ]; then
+                home_file="home2.html"
+                variant_label="Futuristic redirect to cheapchat.net"
+            fi
+            colorized_echo blue "Downloading home page template (variant $home_variant: $variant_label)..."
+            if curl -fsSL "$GITHUB_RAW/$home_file" -o "$TEMPLATES_DIR/home/index.html"; then
+                colorized_echo green "Home page updated: $TEMPLATES_DIR/home/index.html (variant $home_variant)"
+            else
+                colorized_echo red "Failed to download $home_file"
+            fi
+            remove_home_mirror_refresh quiet
+            remove_http_disguise
         fi
     fi
 
