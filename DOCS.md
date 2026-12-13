@@ -3,8 +3,13 @@
 Базовый формат вызова:
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ <команда> [опции]
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- <команда> [опции]
 ```
+
+> Скрипт передаётся по конвейеру, а не через `bash -c "$(curl …)" @`. Linux
+> ограничивает **один аргумент** 128 КБ (`MAX_ARG_STRLEN`), независимо от
+> `ARG_MAX`, а `sauceme.sh` этот размер перерос — старая форма падает с
+> `Argument list too long` на любой команде.
 
 Если скрипт уже установлен локально (через `install-script`), можно использовать короткий формат:
 
@@ -51,37 +56,37 @@ marzban <команда> [опции]
 **Базовая установка (SQLite, latest):**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ install
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- install
 ```
 
 **Установка с MariaDB:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ install --database mariadb
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- install --database mariadb
 ```
 
 **Установка с MySQL и заданным паролем БД:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ install --database mysql --db-password MySecurePass123
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- install --database mysql --db-password MySecurePass123
 ```
 
 **Установка с указанием версии:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ install --version v0.5.2
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- install --version v0.5.2
 ```
 
 **Установка dev-версии:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ install --dev
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- install --dev
 ```
 
 **Полностью автоматическая установка (для автоматизации):**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ install \
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- install \
   --database mariadb \
   --db-password MySecurePass123 \
   --sudo-username admin \
@@ -104,7 +109,7 @@ sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/
 Обновление Marzban до последней версии. Автоматически подтянет новый образ или пересоберёт из исходников (в зависимости от типа установки), затем перезапустит контейнеры.
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ update
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- update
 ```
 
 Или через локальный скрипт:
@@ -120,7 +125,7 @@ marzban update
 Удаление Marzban. Скрипт спросит подтверждение и предложит удалить данные.
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ uninstall
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- uninstall
 ```
 
 > **Внимание:** Команда интерактивная — потребует подтверждения (y/n).
@@ -257,13 +262,13 @@ marzban core-update
 **Установить конкретную версию (без интерактива):**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ core-update --version v24.12.18
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- core-update --version v24.12.18
 ```
 
 **Установить последнюю версию автоматически (без интерактива):**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ core-update --latest
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- core-update --latest
 ```
 
 | Опция | Описание |
@@ -309,7 +314,7 @@ marzban gomemlimit off
 **Разово с GitHub, без установленного скрипта:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ gomemlimit set 1G
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- gomemlimit set 1G
 ```
 
 | Подкоманда | Описание |
@@ -351,31 +356,31 @@ sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/
 **Миграция на образ Sauceban:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ migrate --image v2as/sauceban:latest -y
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- migrate --image v2as/sauceban:latest -y
 ```
 
 **Миграция на оригинальный Marzban:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ migrate --image gozargah/marzban:latest -y
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- migrate --image gozargah/marzban:latest -y
 ```
 
 **Миграция на конкретную версию:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ migrate --image gozargah/marzban:v0.5.2 -y
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- migrate --image gozargah/marzban:v0.5.2 -y
 ```
 
 **Сборка из исходников Sauceban:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ migrate --build sauceban -y
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- migrate --build sauceban -y
 ```
 
 **Сборка из исходников Gozargah (ветка dev):**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ migrate --build gozargah --branch dev -y
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- migrate --build gozargah --branch dev -y
 ```
 
 | Опция | Описание |
@@ -394,19 +399,19 @@ sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/
 **Базовая установка (iptables, 10 минут блокировки):**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ tblocker
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- tblocker
 ```
 
 **С nftables и длительностью 30 минут:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ tblocker --firewall nft --duration 30
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- tblocker --firewall nft --duration 30
 ```
 
 **Полная установка с вебхуком (для автоматизации):**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ tblocker \
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- tblocker \
   --firewall iptables \
   --duration 10 \
   --webhook-url "https://your-webhook-url.com/endpoint" \
@@ -590,7 +595,7 @@ marzban tblocker-config restart
 **Настроить очистку каждые 6 часов:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ log-clean --interval 6
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- log-clean --interval 6
 ```
 
 **Очистка раз в сутки (в полночь):**
@@ -654,37 +659,37 @@ marzban log-clean --disable
 **Обновить оба шаблона (по умолчанию, вариант 1 главной страницы):**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ update-html
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- update-html
 ```
 
 **Обновить только главную страницу (вариант 1 — GloMart):**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ update-html --home
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- update-html --home
 ```
 
 **Обновить только главную страницу (вариант 2 — редирект на cheapchat.net):**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ update-html --home --home-variant 2
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- update-html --home --home-variant 2
 ```
 
 **Обновить только главную страницу (вариант 3 — зеркало cheapchat.net):**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ update-html --home --home-variant 3
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- update-html --home --home-variant 3
 ```
 
 **Обновить все шаблоны с вариантом 2 главной страницы:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ update-html --home-variant 2
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- update-html --home-variant 2
 ```
 
 **Обновить только страницу подписки:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ update-html --sub
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- update-html --sub
 ```
 
 **Посмотреть статус шаблонов:**
@@ -733,7 +738,7 @@ marzban update-html --status
 **Запуск:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ fix-acme
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- fix-acme
 ```
 
 Или через локальный скрипт:
@@ -759,13 +764,13 @@ marzban fix-acme
 **Одноразовый запуск с GitHub (raw.githubusercontent.com), без установки скрипта:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ fix-xray-json
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- fix-xray-json
 ```
 
 **Только исправить файл, без перезапуска контейнеров:**
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ fix-xray-json --no-restart
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- fix-xray-json --no-restart
 ```
 
 **Через уже установленный `marzban` (после `install-script`):**
@@ -801,7 +806,7 @@ marzban fix-limiter
 Или разово с GitHub, без установленного скрипта:
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ fix-limiter
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- fix-limiter
 ```
 
 | Опция | Описание |
@@ -840,7 +845,7 @@ marzban fix-setuptools
 Или разово с GitHub, без установленного скрипта:
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ fix-setuptools
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- fix-setuptools
 ```
 
 | Опция | Описание |
@@ -886,7 +891,7 @@ marzban edit-env
 Установить скрипт `marzban` в `/usr/local/bin/`, чтобы можно было вызывать команды напрямую через `marzban <команда>` вместо полной строки с `curl`.
 
 ```bash
-sudo bash -c "$(curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh)" @ install-script
+curl -sL https://raw.githubusercontent.com/V2as/Sauceban/master/sauceme.sh | sudo bash -s -- install-script
 ```
 
 После этого все команды доступны в коротком формате:
