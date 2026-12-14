@@ -73,6 +73,17 @@ CAMO_MODE="auth"            # auth | site | mirror
 CAMO_PROFILE=""             # cheapchat | status | cdn | custom mirror label
 CAMO_ORIGIN=""              # upstream host for mirror mode
 CAMO_PATHS=""               # space-separated paths taken from the xray config
+CAMO_WS_PATH=""             # ws+tls endpoint on this vhost (empty == disabled)
+CAMO_WS_PORT="2096"         # loopback port of the plaintext ws inbound
+
+# Defaults for `dd.sh ws-tls`. The path is deliberately shaped like the rest
+# of the mirrored origin's API: a prober who replays it without an Upgrade
+# header gets the origin's own answer, so only the exact path *and* a
+# WebSocket handshake tell the two apart.
+WS_TLS_TAG="VLESS WS TLS 443"
+WS_TLS_DEFAULT_PATH="/api/chat/stream"
+PANEL_URL=""                # filled in by panel_login
+PANEL_TOKEN=""              # empty == no admin, fall back to editing files
 
 # Marzban data directory: mounted into the container as-is, which is what
 # makes it the only place a host can drop a file the panel will read.
@@ -121,6 +132,10 @@ Commands (run on an already deployed host, everything is auto-detected):
                        make those paths answer plausibly on the self-steal
                        domain, so probing a known VPN path looks ordinary.
   camouflage-status    Show the current camouflage and probe it.
+  ws-tls               Add a ws+tls transport on 443 next to tcp+reality and
+                       grpc+reality, without taking the port from them: the
+                       self-steal vhost upgrades one path to a plaintext ws
+                       inbound. Requires a camouflage profile to blend in.
 
   Run 'dd.sh <command> --help' for the options of a single command.
 
@@ -871,6 +886,8 @@ camo_load_state() {
     CAMO_PROFILE=""
     CAMO_ORIGIN=""
     CAMO_PATHS=""
+    CAMO_WS_PATH=""
+    CAMO_WS_PORT="2096"
     [[ -f "$CAMO_STATE_FILE" ]] || return 0
     # shellcheck disable=SC1090
     source "$CAMO_STATE_FILE" 2>/dev/null || true
@@ -884,6 +901,8 @@ CAMO_MODE="${CAMO_MODE}"
 CAMO_PROFILE="${CAMO_PROFILE}"
 CAMO_ORIGIN="${CAMO_ORIGIN}"
 CAMO_PATHS="${CAMO_PATHS}"
+CAMO_WS_PATH="${CAMO_WS_PATH}"
+CAMO_WS_PORT="${CAMO_WS_PORT}"
 EOF
     chmod 600 "$CAMO_STATE_FILE"
 }
@@ -904,6 +923,7 @@ camo_render_vhost_body() {
         site)   camo_body_site ;;
         *)      camo_body_auth ;;
     esac
+    camo_body_ws
 }
 
 camo_body_auth() {
@@ -990,6 +1010,9 @@ EOF
 camo_body_paths() {
     local path
     for path in $CAMO_PATHS; do
+        # The ws endpoint is one of these paths, but it needs a location of
+        # its own (see camo_body_ws) and nginx refuses duplicates.
+        [[ -n "$CAMO_WS_PATH" && "$path" == "$CAMO_WS_PATH" ]] && continue
         cat <<EOF
 
         location = ${path} {
@@ -1000,6 +1023,95 @@ camo_body_paths() {
         }
 EOF
     done
+}
+
+# ─── Camouflage: the ws+tls endpoint ───────────────────────────────────────
+
+# 443 is taken by reality, and that is exactly what makes room for ws+tls:
+# a client that fails reality's authentication is relayed verbatim to `dest`,
+# which is this vhost with its real certificate. So the VPN gets a second
+# transport on the same port and the same domain, and reality keeps the port
+# to itself — the two never compete for a listener.
+#
+# TLS is terminated by nginx rather than by a second xray inbound holding the
+# same certificate. An xray inbound would answer probes with Go's TLS
+# fingerprint instead of nginx's, which would weaken the camouflage for
+# *every* request to this domain, not just for the ws path.
+#
+# Only an Upgrade request belongs to the VPN. Everything else on this path
+# has to answer exactly like the rest of the site, otherwise the host grows
+# the one URL that distinguishes it from the thing it is mirroring — so the
+# non-Upgrade branch is whatever the current camouflage mode would have said.
+camo_body_ws() {
+    [[ -n "$CAMO_WS_PATH" ]] || return 0
+
+    cat <<EOF
+
+        location = ${CAMO_WS_PATH} {
+            error_page 418 = @sauce_ws;
+            if (\$http_upgrade ~* "^websocket\$") { return 418; }
+
+$(camo_ws_passthrough)
+        }
+
+        location @sauce_ws {
+            # A ws client cannot answer a basic-auth challenge, and in auth
+            # mode the vhost challenges everything. Reaching this location
+            # already required the exact path and a real handshake.
+            auth_basic off;
+            proxy_pass http://127.0.0.1:${CAMO_WS_PORT};
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade \$http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_set_header Host \$host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_connect_timeout 5s;
+            # xray opens one ws connection per proxied connection and closes
+            # idle ones itself; this only bounds the sockets nginx holds for a
+            # peer that went away without a FIN.
+            proxy_read_timeout 600s;
+            proxy_send_timeout 600s;
+            proxy_buffering off;
+        }
+EOF
+}
+
+# What the ws path answers when it is not a WebSocket handshake: the same
+# thing the surrounding camouflage answers for every other path.
+camo_ws_passthrough() {
+    case "$CAMO_MODE" in
+        mirror)
+            cat <<EOF
+            proxy_pass https://\$camo_origin\$request_uri;
+            proxy_set_header Host ${CAMO_ORIGIN};
+            proxy_ssl_name ${CAMO_ORIGIN};
+            proxy_ssl_server_name on;
+            proxy_ssl_protocols TLSv1.2 TLSv1.3;
+            proxy_http_version 1.1;
+            proxy_pass_header Server;
+            proxy_pass_header Date;
+            proxy_hide_header Alt-Svc;
+            proxy_connect_timeout 5s;
+            proxy_read_timeout 60s;
+            proxy_send_timeout 60s;
+            proxy_buffering off;
+            error_page 502 503 504 = @camo_origin_down;
+EOF
+            ;;
+        site)
+            cat <<'EOF'
+            default_type application/json;
+            add_header Cache-Control "no-store" always;
+            add_header Vary "Authorization" always;
+            return 401 '{"error":{"code":"unauthorized","message":"Authorization required."}}';
+EOF
+            ;;
+        *)
+            # auth mode: no location-level body, so the server-level
+            # auth_basic and root apply and this path looks like any other.
+            printf '            # inherits the vhost default (basic-auth)\n'
+            ;;
+    esac
 }
 
 # ─── Camouflage: static site profiles ──────────────────────────────────────
@@ -1737,6 +1849,369 @@ EOF
     camo_probe_report
 }
 
+# ─── Command: ws-tls ───────────────────────────────────────────────────────
+
+# The panel listens on loopback only, and whether it speaks TLS there depends
+# on UVICORN_SSL_CERTFILE, so both are tried instead of guessed.
+panel_base_url() {
+    local port="${UVICORN_PORT:-10000}" url
+    for url in "https://127.0.0.1:${port}" "http://127.0.0.1:${port}"; do
+        if curl -sk -o /dev/null --max-time 5 "${url}/api/admin/token" 2>/dev/null; then
+            printf '%s' "$url"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Sets PANEL_URL and PANEL_TOKEN rather than echoing the token: a command
+# substitution would run this in a subshell and lose PANEL_URL. An empty token
+# is a normal outcome — the host part of the work needs no admin.
+panel_login() {
+    local user="$1" pass="$2"
+    PANEL_URL=""
+    PANEL_TOKEN=""
+    [[ -n "$user" && -n "$pass" ]] || return 0
+    PANEL_URL=$(panel_base_url) || return 0
+    PANEL_TOKEN=$(curl -sk --max-time 20 -X POST "${PANEL_URL}/api/admin/token" \
+        --data-urlencode "username=${user}" \
+        --data-urlencode "password=${pass}" 2>/dev/null \
+        | jq -r '.access_token // empty' 2>/dev/null || true)
+}
+
+panel_api() {
+    local method="$1" path="$2" body="${3:-}"
+    if [[ -n "$body" ]]; then
+        curl -sk --max-time 180 -X "$method" "${PANEL_URL}${path}" \
+            -H "Authorization: Bearer ${PANEL_TOKEN}" \
+            -H 'Content-Type: application/json' \
+            --data-binary "$body" 2>/dev/null
+    else
+        curl -sk --max-time 180 -X "$method" "${PANEL_URL}${path}" \
+            -H "Authorization: Bearer ${PANEL_TOKEN}" 2>/dev/null
+    fi
+}
+
+# security is "none" on purpose: nginx already terminated TLS by the time the
+# connection gets here. The client still sees ws+tls because the panel host
+# entry forces it (see ws_host_json) — the inbound itself must stay plaintext.
+ws_inbound_json() {
+    jq -n --arg tag "$WS_TLS_TAG" --arg path "$CAMO_WS_PATH" \
+          --argjson port "$CAMO_WS_PORT" '
+        {
+          tag: $tag,
+          listen: "127.0.0.1",
+          port: $port,
+          protocol: "vless",
+          settings: { clients: [], decryption: "none" },
+          streamSettings: {
+            network: "ws",
+            security: "none",
+            wsSettings: { path: $path }
+          },
+          sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] }
+        }'
+}
+
+# Marzban builds the link from the inbound, so a plaintext inbound would be
+# advertised as security=none and no client would wrap it in TLS. The host
+# entry is the only place that can override it.
+#
+# alpn is not cosmetic here: this vhost has http2 on, and HTTP/2 has no
+# Upgrade header at all, so a client that negotiates h2 can never complete the
+# WebSocket handshake. Pinning http/1.1 is what keeps the upgrade reachable.
+ws_host_json() {
+    jq -n --arg remark "$1" --arg domain "$SELF_STEAL_DOMAIN" \
+          --arg path "$CAMO_WS_PATH" '
+        {
+          remark: $remark,
+          address: $domain,
+          port: 443,
+          sni: $domain,
+          host: $domain,
+          path: $path,
+          security: "tls",
+          alpn: "http/1.1",
+          fingerprint: "chrome"
+        }'
+}
+
+# An already-deployed host may carry a hand-made ws inbound. Adopting it is
+# better than adding a second one on a different port: two inbounds answering
+# the same purpose is how the reality pair ended up fighting over one port.
+ws_detect_inbound() {
+    jq -r --arg tag "$WS_TLS_TAG" '
+        [ .inbounds[]?
+          | select((.streamSettings.network? // "") == "ws")
+          | select((.streamSettings.security? // "none") == "none")
+          | { path: (.streamSettings.wsSettings.path? // ""),
+              port: (.port? // 0),
+              tag:  (.tag? // "") } ]
+        | map(select(.path != "" and .port != 0))
+        | (map(select(.tag == $tag)) + .)
+        | first // empty
+        | "\(.path)\t\(.port)"
+    ' "$XRAY_JSON" 2>/dev/null || true
+}
+
+# Writing the core config through the panel restarts xray alone; without an
+# admin we fall back to the file plus a panel restart, which also works but
+# takes the whole panel down for a few seconds.
+ws_push_core_config() {
+    local cfg="$1"
+
+    # Pushing an unchanged config would restart xray and drop every live
+    # connection for nothing, and this command is meant to be re-runnable.
+    if diff -q <(jq -S . <<<"$cfg") <(jq -S . "$XRAY_JSON") >/dev/null 2>&1; then
+        log_info "Core config already matches — not restarting anything"
+        return 0
+    fi
+
+    if [[ -n "$PANEL_TOKEN" ]]; then
+        if panel_api PUT /api/core/config "$cfg" | jq -e '.inbounds' >/dev/null 2>&1; then
+            log_ok "Core config updated through the panel API (xray restarted)"
+            return 0
+        fi
+        log_warn "Panel API refused the core config — falling back to the file"
+    fi
+
+    cp -a "$XRAY_JSON" "${XRAY_JSON}.ws-bak"
+    printf '%s\n' "$cfg" > "$XRAY_JSON"
+    log_info "Wrote ${XRAY_JSON} (previous kept as ${XRAY_JSON}.ws-bak)"
+    restart_panel
+}
+
+ws_ensure_inbound() {
+    local cfg
+    if jq -e --arg tag "$WS_TLS_TAG" \
+            '[.inbounds[]? | select(.tag == $tag)] | length > 0' \
+            "$XRAY_JSON" >/dev/null 2>&1; then
+        cfg=$(jq --arg tag "$WS_TLS_TAG" --arg path "$CAMO_WS_PATH" \
+                 --argjson port "$CAMO_WS_PORT" '
+            .inbounds |= map(
+              if .tag == $tag then
+                  .listen = "127.0.0.1"
+                | .port = $port
+                | .streamSettings.network = "ws"
+                | .streamSettings.security = "none"
+                | .streamSettings.wsSettings.path = $path
+              else . end)' "$XRAY_JSON") || return 1
+        log_info "Inbound '${WS_TLS_TAG}' already present — path/port reconciled"
+    else
+        cfg=$(jq --argjson inb "$(ws_inbound_json)" '.inbounds += [$inb]' "$XRAY_JSON") || return 1
+        log_info "Adding inbound '${WS_TLS_TAG}' on 127.0.0.1:${CAMO_WS_PORT}"
+    fi
+    ws_push_core_config "$cfg"
+}
+
+# PUT /api/hosts only replaces the tags present in the payload, so sending one
+# tag leaves every other inbound's hosts alone.
+ws_ensure_host() {
+    local remark="$1" payload
+
+    if [[ -z "$PANEL_TOKEN" ]]; then
+        log_warn "No panel admin credentials, so the subscription entry was not created."
+        log_warn "Add a host on inbound '${WS_TLS_TAG}' in the dashboard with:"
+        log_warn "  address ${SELF_STEAL_DOMAIN}, port 443, sni ${SELF_STEAL_DOMAIN},"
+        log_warn "  host ${SELF_STEAL_DOMAIN}, path ${CAMO_WS_PATH}, security tls,"
+        log_warn "  alpn http/1.1, fingerprint chrome"
+        log_warn "Without security=tls the generated link says security=none and will not connect."
+        return 0
+    fi
+
+    if panel_api GET /api/hosts \
+        | jq -e --arg tag "$WS_TLS_TAG" --arg path "$CAMO_WS_PATH" \
+              '[.[$tag][]? | select(.path == $path and .port == 443)] | length > 0' \
+              >/dev/null 2>&1; then
+        log_info "Subscription entry for '${WS_TLS_TAG}' already exists"
+        return 0
+    fi
+
+    payload=$(jq -n --arg tag "$WS_TLS_TAG" --argjson host "$(ws_host_json "$remark")" \
+                 '{ ($tag): [$host] }')
+    if panel_api PUT /api/hosts "$payload" | jq -e --arg tag "$WS_TLS_TAG" '.[$tag]' >/dev/null 2>&1; then
+        log_ok "Subscription entry created on '${WS_TLS_TAG}'"
+    else
+        log_error "Panel API refused the host — create it by hand in the dashboard"
+        return 1
+    fi
+}
+
+# Measured, not assumed: the same two requests a censor would make.
+ws_probe_report() {
+    local host="$SELF_STEAL_DOMAIN" code
+    [[ -n "$CAMO_WS_PATH" ]] || return 0
+    log_step "What a prober sees on the ws path"
+
+    code=$(probe_code "$host" "$CAMO_WS_PATH")
+    log_info "GET ${CAMO_WS_PATH} without Upgrade -> ${code}"
+    case "$code" in
+        404) log_warn "  404 on a path this host's own clients use — still a tell" ;;
+        000) log_warn "  no answer — check haproxy and nginx" ;;
+    esac
+
+    # xray answers 101 to any well-formed handshake, long before it finds out
+    # whether the client knows a VLESS user, so this says the path is wired up.
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
+        --resolve "${host}:443:127.0.0.1" \
+        -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+        -H 'Sec-WebSocket-Version: 13' \
+        -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+        "https://${host}${CAMO_WS_PATH}" 2>/dev/null || echo "000")
+    log_info "GET ${CAMO_WS_PATH} with Upgrade: websocket -> ${code}"
+    case "$code" in
+        101)     log_ok "ws+tls is live on 443" ;;
+        502|503) log_error "nginx cannot reach the inbound on 127.0.0.1:${CAMO_WS_PORT}" ;;
+        *)       log_warn "Expected 101 — is the core running with the new inbound?" ;;
+    esac
+}
+
+cmd_ws_tls() {
+    local path="" port="" remark="" user="" pass="" do_reload=true revert=false
+    local detected
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --path)        path="$2";              shift 2 ;;
+            --port)        port="$2";              shift 2 ;;
+            --remark)      remark="$2";            shift 2 ;;
+            --panel-user)  user="$2";              shift 2 ;;
+            --panel-pass)  pass="$2";              shift 2 ;;
+            --ss-domain)   SELF_STEAL_DOMAIN="$2"; shift 2 ;;
+            --no-reload)   do_reload=false;        shift   ;;
+            --revert)      revert=true;            shift   ;;
+            -h|--help)
+                cat <<'EOF'
+Usage: dd.sh ws-tls [OPTIONS]
+
+Adds a ws+tls transport on 443 next to reality, without competing with it for
+the port. Reality relays every client that fails its authentication to the
+self-steal vhost, so nginx terminates TLS with the real certificate and
+upgrades one path to a plaintext ws inbound in xray. tcp+reality and
+grpc+reality keep the listener to themselves and are not touched.
+
+  --path <p>          WebSocket path (default: /api/chat/stream, or whatever a
+                      ws inbound already on this host uses)
+  --port <n>          Loopback port of the ws inbound (default: 2096)
+  --remark <text>     Subscription entry name ({USERNAME} is expanded by Marzban)
+  --panel-user <u>    Panel sudo admin; taken from SUDO_USERNAME in .env if unset
+  --panel-pass <p>    Panel sudo password; taken from SUDO_PASSWORD in .env
+  --ss-domain <d>     Self-steal domain, if it cannot be detected
+  --no-reload         Write the config but do not reload nginx
+  --revert            Remove the location, the inbound and the host entry
+
+The path lives in /etc/nginx/.sauce-camouflage, so a later full dd.sh run or
+'dd.sh camouflage' regenerates the location instead of dropping it.
+EOF
+                return 0 ;;
+            *) log_error "ws-tls: unknown argument: $1"; return 1 ;;
+        esac
+    done
+
+    require_root
+    command -v jq &>/dev/null || { log_error "jq is required for this command"; return 1; }
+    detect_installed_setup || return 1
+    camo_load_state
+
+    if [[ ! -s "$XRAY_JSON" ]] || ! jq empty "$XRAY_JSON" 2>/dev/null; then
+        log_error "${XRAY_JSON} is missing or not valid JSON — fix it first (marzban fix-xray-json)"
+        return 1
+    fi
+
+    panel_login "${user:-$(env_get SUDO_USERNAME)}" "${pass:-$(env_get SUDO_PASSWORD)}"
+    if [[ -n "$PANEL_TOKEN" ]]; then
+        log_info "Authenticated against the panel API at ${PANEL_URL}"
+    else
+        log_warn "No panel API access — the xray config will be edited on disk"
+    fi
+
+    if [[ "$revert" == true ]]; then
+        cmd_ws_tls_revert "$do_reload"
+        return $?
+    fi
+
+    log_step "ws+tls on 443 behind the self-steal vhost"
+
+    # Precedence: what was asked for, then what this host already decided,
+    # then what is already running, then the default.
+    detected=$(ws_detect_inbound)
+    if [[ -n "$CAMO_WS_PATH" ]]; then
+        path="${path:-$CAMO_WS_PATH}"
+        port="${port:-$CAMO_WS_PORT}"
+    elif [[ -n "$detected" ]]; then
+        path="${path:-$(cut -f1 <<<"$detected")}"
+        port="${port:-$(cut -f2 <<<"$detected")}"
+        log_info "Adopting the ws inbound already in the xray config"
+    fi
+    path="${path:-$WS_TLS_DEFAULT_PATH}"
+    port="${port:-2096}"
+
+    if ! path_is_safe "$path"; then
+        log_error "Path cannot go into an nginx location block: ${path}"
+        return 1
+    fi
+    if ! [[ "$port" =~ ^[0-9]+$ ]] || (( port < 1 || port > 65535 )); then
+        log_error "Not a port: ${port}"
+        return 1
+    fi
+    # The panel accepts a config with two inbounds on one port and xray then
+    # refuses to start, which looks like the panel breaking for no reason.
+    if jq -e --arg tag "$WS_TLS_TAG" --argjson port "$port" \
+            '[.inbounds[]? | select(.tag != $tag and .port == $port)] | length > 0' \
+            "$XRAY_JSON" >/dev/null 2>&1; then
+        log_error "Port ${port} is already taken by another inbound — pick another with --port"
+        return 1
+    fi
+
+    CAMO_WS_PATH="$path"
+    CAMO_WS_PORT="$port"
+    camo_save_state
+
+    log_info "Self-steal domain : ${SELF_STEAL_DOMAIN}"
+    log_info "Camouflage        : $(camo_describe)"
+    log_info "WebSocket path    : ${CAMO_WS_PATH}"
+    log_info "ws inbound        : 127.0.0.1:${CAMO_WS_PORT} (vless/ws, plaintext)"
+
+    if [[ "$CAMO_MODE" == "auth" ]]; then
+        log_warn "The vhost is still the basic-auth prompt, so this path answers 401"
+        log_warn "to anyone without an Upgrade header. Run 'dd.sh camouflage' first."
+    fi
+
+    ws_ensure_inbound || return 1
+    ws_ensure_host "${remark:-ws+tls 443 ({USERNAME})}" || return 1
+
+    [[ "$do_reload" != true ]] && { log_warn "Skipped reload (--no-reload)"; return 0; }
+
+    nginx_apply || return 1
+    ws_probe_report
+}
+
+cmd_ws_tls_revert() {
+    local do_reload="$1" cfg
+
+    log_step "Removing the ws+tls endpoint"
+
+    if [[ -n "$PANEL_TOKEN" ]]; then
+        panel_api PUT /api/hosts "$(jq -n --arg tag "$WS_TLS_TAG" '{ ($tag): [] }')" >/dev/null \
+            && log_info "Subscription entry removed"
+    else
+        log_warn "No panel credentials — remove the host on '${WS_TLS_TAG}' by hand"
+    fi
+
+    if jq -e --arg tag "$WS_TLS_TAG" '[.inbounds[]? | select(.tag == $tag)] | length > 0' \
+            "$XRAY_JSON" >/dev/null 2>&1; then
+        cfg=$(jq --arg tag "$WS_TLS_TAG" '.inbounds |= map(select(.tag != $tag))' "$XRAY_JSON") || return 1
+        ws_push_core_config "$cfg"
+    fi
+
+    CAMO_WS_PATH=""
+    camo_save_state
+
+    [[ "$do_reload" != true ]] && { log_warn "Skipped reload (--no-reload)"; return 0; }
+    nginx_apply || return 1
+    log_ok "ws+tls removed; reality is untouched"
+}
+
 # ─── Command: camouflage-status ────────────────────────────────────────────
 
 cmd_camouflage_status() {
@@ -1757,7 +2232,13 @@ cmd_camouflage_status() {
     log_info "Dashboard domain  : ${DASH_DOMAIN:-unknown}"
     log_info "Camouflage        : $(camo_describe)"
     log_info "Camouflaged paths : ${CAMO_PATHS:-none}"
+    if [[ -n "$CAMO_WS_PATH" ]]; then
+        log_info "ws+tls on 443     : ${CAMO_WS_PATH} -> 127.0.0.1:${CAMO_WS_PORT}"
+    else
+        log_info "ws+tls on 443     : off (see 'dd.sh ws-tls')"
+    fi
     camo_probe_report
+    ws_probe_report
 }
 
 # What a prober would get, measured rather than assumed. A 401 here is the
@@ -1776,6 +2257,8 @@ camo_probe_report() {
 
     local path
     for path in $CAMO_PATHS; do
+        # ws_probe_report covers this one, and it has two requests to make.
+        [[ -n "$CAMO_WS_PATH" && "$path" == "$CAMO_WS_PATH" ]] && continue
         code=$(probe_code "$SELF_STEAL_DOMAIN" "$path")
         log_info "https://${SELF_STEAL_DOMAIN}${path} -> ${code}"
         [[ "$code" == "404" ]] && log_warn "  404 on a path this host's own clients use — still a tell"
@@ -2240,6 +2723,7 @@ main() {
         camouflage)         shift; cmd_camouflage "$@"; exit $? ;;
         camouflage-paths)   shift; cmd_camouflage_paths "$@"; exit $? ;;
         camouflage-status)  shift; cmd_camouflage_status "$@"; exit $? ;;
+        ws-tls)             shift; cmd_ws_tls "$@"; exit $? ;;
     esac
 
     parse_args "$@"

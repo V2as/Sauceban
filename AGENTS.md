@@ -50,6 +50,7 @@ python marzban-cli.py --help                   # CLI
 | Лимиты канала (`tc` на пользователя, `nft` на каждый адрес) | `USAGE-BLACKLIST.md` |
 | Лимиты канала (API для внешнего менеджера панелей) | `BANDWIDTH_USAGE.md` |
 | Маскировка от цензора (команды `dd.sh`) | `USAGE-CAMOUFLAGE.md` |
+| ws+tls на 443 рядом с Reality (`dd.sh ws-tls`) | `WS_TLS_443_USAGE.md` |
 | Команды `sauceme.sh` / `marzban` | `DOCS.md` |
 
 Меняете поведение модуля — обновите его `USAGE.md` (и при необходимости
