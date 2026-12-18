@@ -755,12 +755,12 @@ services:
     restart: always
     environment:
       MYSQL_ROOT_PASSWORD: \${MYSQL_ROOT_PASSWORD}
-      MYSQL_ROOT_HOST: '%'
+      MYSQL_ROOT_HOST: 'localhost'
       MYSQL_DATABASE: \${MYSQL_DATABASE}
       MYSQL_USER: \${MYSQL_USER}
       MYSQL_PASSWORD: \${MYSQL_PASSWORD}
     command:
-      - --bind-address=0.0.0.0                  # Restricts access to localhost for increased security
+      - --bind-address=127.0.0.1                # Restricts access to localhost for increased security
       - --character_set_server=utf8mb4            # Sets UTF-8 character set for full Unicode support
       - --collation_server=utf8mb4_unicode_ci     # Defines collation for Unicode
       - --host-cache-size=0                       # Disables host cache to prevent DNS issues
@@ -817,7 +817,7 @@ EOF
             sed -i "s/^# SUDO_PASSWORD = \".*\"/SUDO_PASSWORD = \"$SUDO_PASSWORD\"/" "$APP_DIR/.env"
 
         fi
-        MYSQL_ROOT_PASSWORD=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20)
+        MYSQL_ROOT_PASSWORD=${PREV_MYSQL_ROOT_PASSWORD:-$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20)}
 
         echo "" >> "$ENV_FILE"
         echo "" >> "$ENV_FILE"
@@ -859,13 +859,13 @@ services:
     restart: always
     environment:
       MYSQL_ROOT_PASSWORD: \${MYSQL_ROOT_PASSWORD}
-      MYSQL_ROOT_HOST: '%'
+      MYSQL_ROOT_HOST: 'localhost'
       MYSQL_DATABASE: \${MYSQL_DATABASE}
       MYSQL_USER: \${MYSQL_USER}
       MYSQL_PASSWORD: \${MYSQL_PASSWORD}
     command:
       - --mysqlx=OFF                             # Disables MySQL X Plugin to save resources if X Protocol isn't used
-      - --bind-address=0.0.0.0                  # Restricts access to localhost for increased security
+      - --bind-address=127.0.0.1                # Restricts access to localhost for increased security
       - --character_set_server=utf8mb4            # Sets UTF-8 character set for full Unicode support
       - --collation_server=utf8mb4_unicode_ci     # Defines collation for Unicode
       - --log-bin=mysql-bin                       # Enables binary logging for point-in-time recovery
@@ -909,8 +909,10 @@ EOF
         sed -i 's~\(XRAY_JSON = \).*~\1"/var/lib/marzban/xray_config.json"~' "$APP_DIR/.env"
 
 
-        prompt_for_marzban_password
-        MYSQL_ROOT_PASSWORD=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20)
+        if [[ -z "$MYSQL_PASSWORD" ]]; then
+            prompt_for_marzban_password
+        fi
+        MYSQL_ROOT_PASSWORD=${PREV_MYSQL_ROOT_PASSWORD:-$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20)}
 
         echo "" >> "$ENV_FILE"
         echo "" >> "$ENV_FILE"
@@ -1087,6 +1089,22 @@ install_command() {
             ;;
         esac
     done
+
+    # Reinstall over an existing database: MariaDB/MySQL apply MYSQL_* only when
+    # they initialise an empty data directory, so the passwords of the previous
+    # .env must survive the rm -rf below. A fresh pair would leave .env out of
+    # sync with the grants stored in $DATA_DIR/mysql: the panel cannot log in to
+    # its own database, and backups (mariadb-dump as root) stop working.
+    PREV_MYSQL_PASSWORD=""
+    PREV_MYSQL_ROOT_PASSWORD=""
+    if [ -f "$ENV_FILE" ] && [ -d "$DATA_DIR/mysql/mysql" ]; then
+        PREV_MYSQL_PASSWORD=$(sed -nE 's/^MYSQL_PASSWORD=//p' "$ENV_FILE" | tail -n 1)
+        PREV_MYSQL_ROOT_PASSWORD=$(sed -nE 's/^MYSQL_ROOT_PASSWORD=//p' "$ENV_FILE" | tail -n 1)
+    fi
+    if [ -n "$PREV_MYSQL_PASSWORD" ]; then
+        colorized_echo yellow "Existing database found in $DATA_DIR/mysql — keeping its passwords"
+        MYSQL_PASSWORD="$PREV_MYSQL_PASSWORD"
+    fi
 
     if is_marzban_installed; then
         colorized_echo yellow "Marzban is already installed at $APP_DIR — overriding"
