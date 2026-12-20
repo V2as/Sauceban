@@ -18,6 +18,13 @@ Push-джоба аддитивна: нет строк в `notification_scheduler
 бежит. Reconciler синхронизирует interval/enable без рестарта. Сборщик —
 `app/utils/metrics.py`. Контракт — `USAGE-PUSH.md`.
 
+Блок `online` (`include_online`) едет не на каждом push'е, а на первом
+успешном в каждом слоте `online_interval` (номер слота = эпоха //
+`online_interval`). Доставленные слоты помнит `_online_slots` в памяти
+процесса: неудачная доставка слот не тратит, после рестарта первый push несёт
+блок снова. Ручной `trigger`/`send-now` прикладывает блок всегда и слот не
+трогает. Блок считает `app/utils/online_metrics.py`.
+
 Джоба аномалий: `sync_anomaly_monitor` (каждые
 `JOB_SYNC_ANOMALY_MONITOR_INTERVAL`) заводит/снимает семплер `run_sample` по
 флагу `anomaly_settings.is_enabled`; выключение сбрасывает окно и очереди.

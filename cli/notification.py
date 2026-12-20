@@ -27,6 +27,13 @@ def _status_icon(scheduler: NotificationScheduler) -> str:
     return "… pending"
 
 
+def _online_mode(scheduler: NotificationScheduler) -> str:
+    if not scheduler.include_online:
+        return "✖️"
+    keys = " +keys" if scheduler.include_online_keys else ""
+    return f"{scheduler.online_interval}s{keys}"
+
+
 @app.command(name="list")
 def list_schedulers():
     """Displays a table of push-statistics schedulers."""
@@ -34,7 +41,7 @@ def list_schedulers():
         schedulers = crud.get_notification_schedulers(db)
         utils.print_table(
             table=Table(
-                "ID", "Name", "Webhook", "Interval", "Users", "Secret",
+                "ID", "Name", "Webhook", "Interval", "Users", "Online", "Secret",
                 "Status", "Runs", "Failed", "Last run"
             ),
             rows=[
@@ -44,6 +51,7 @@ def list_schedulers():
                     (s.webhook_url[:40] + "…") if len(s.webhook_url) > 41 else s.webhook_url,
                     f"{s.interval}s",
                     "✔️" if s.include_users else "✖️",
+                    _online_mode(s),
                     "✔️" if s.secret_key else "✖️",
                     _status_icon(s),
                     str(s.total_runs or 0),
@@ -71,6 +79,7 @@ def show_scheduler(scheduler_id: int = typer.Argument(..., help="Scheduler ID"))
         table.add_row("Interval", f"{s.interval}s")
         table.add_row("Enabled", "✔️" if s.is_enabled else "✖️")
         table.add_row("Include users", "✔️" if s.include_users else "✖️")
+        table.add_row("Online block", _online_mode(s))
         table.add_row("Last status", str(s.last_status or "-"))
         table.add_row("Last status code", str(s.last_status_code or "-"))
         table.add_row("Last error", str(s.last_error or "-"))
@@ -88,6 +97,12 @@ def create_scheduler(
     interval: int = typer.Option(60, "--interval", "-i", help="Send interval in seconds"),
     secret_key: str = typer.Option("", "--secret", "-s", help="Webhook secret key"),
     include_users: bool = typer.Option(True, "--include-users/--no-include-users"),
+    include_online: bool = typer.Option(False, "--include-online/--no-include-online",
+                                        help="Add the online block"),
+    online_keys: bool = typer.Option(False, "--online-keys/--no-online-keys",
+                                     help="Put the online keys into the block"),
+    online_interval: int = typer.Option(600, "--online-interval",
+                                        help="Send the online block once per N seconds"),
     enabled: bool = typer.Option(True, "--enabled/--disabled"),
 ):
     """Creates a push-statistics scheduler."""
@@ -102,6 +117,9 @@ def create_scheduler(
                     interval=interval,
                     is_enabled=enabled,
                     include_users=include_users,
+                    include_online=include_online,
+                    include_online_keys=online_keys,
+                    online_interval=online_interval,
                 ),
             )
         except Exception as err:
@@ -118,6 +136,9 @@ def update_scheduler(
     secret_key: Optional[str] = typer.Option(None, "--secret", "-s",
                                              help="Set secret key (use '0' to clear)"),
     include_users: Optional[bool] = typer.Option(None, "--include-users/--no-include-users"),
+    include_online: Optional[bool] = typer.Option(None, "--include-online/--no-include-online"),
+    online_keys: Optional[bool] = typer.Option(None, "--online-keys/--no-online-keys"),
+    online_interval: Optional[int] = typer.Option(None, "--online-interval"),
     enabled: Optional[bool] = typer.Option(None, "--enabled/--disabled"),
 ):
     """Updates the specified scheduler."""
@@ -138,6 +159,9 @@ def update_scheduler(
                     interval=interval,
                     secret_key=secret_key,
                     include_users=include_users,
+                    include_online=include_online,
+                    include_online_keys=online_keys,
+                    online_interval=online_interval,
                     is_enabled=enabled,
                 ),
             )
@@ -202,6 +226,8 @@ def send_now(scheduler_id: int = typer.Argument(..., help="Scheduler ID")):
             scheduler_id=s.id,
             scheduler_name=s.name,
             use_cache=False,
+            include_online=s.include_online,
+            include_online_keys=s.include_online_keys,
         )
         success, status_code, error = deliver(s.webhook_url, s.secret_key, payload)
         crud.record_notification_scheduler_run(db, scheduler_id, success, status_code, error)
@@ -210,3 +236,12 @@ def send_now(scheduler_id: int = typer.Argument(..., help="Scheduler ID")):
         utils.success(f"Push delivered successfully (HTTP {status_code}).")
     else:
         utils.error(f"Push failed (HTTP {status_code}): {error}")
+
+
+@app.command(name="online")
+def show_online(keys: bool = typer.Option(False, "--keys", help="List the online keys too")):
+    """Prints the online block (online keys/users by the 10-minute monitor's rules)."""
+    from app.utils.online_metrics import collect_online_metrics
+
+    block = collect_online_metrics(include_keys=keys, use_cache=False)
+    Console().print_json(block.model_dump_json())

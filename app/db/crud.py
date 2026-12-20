@@ -1601,6 +1601,9 @@ def create_notification_scheduler(
         interval=scheduler.interval,
         is_enabled=scheduler.is_enabled,
         include_users=scheduler.include_users,
+        include_online=scheduler.include_online,
+        include_online_keys=scheduler.include_online_keys,
+        online_interval=scheduler.online_interval,
         last_status="pending" if scheduler.is_enabled else None,
     )
     db.add(dbscheduler)
@@ -1616,7 +1619,8 @@ def update_notification_scheduler(
 ) -> NotificationScheduler:
     """Partially update an existing scheduler."""
     data = modify.model_dump(exclude_unset=True)
-    for field in ("name", "webhook_url", "interval", "is_enabled", "include_users"):
+    for field in ("name", "webhook_url", "interval", "is_enabled", "include_users",
+                  "include_online", "include_online_keys", "online_interval"):
         if field in data and data[field] is not None:
             setattr(dbscheduler, field, data[field])
     if "secret_key" in data:
@@ -1652,6 +1656,45 @@ def record_notification_scheduler_run(
     if not success:
         dbscheduler.failed_runs = (dbscheduler.failed_runs or 0) + 1
     db.commit()
+
+
+def get_online_candidates(db: Session, since: datetime, statuses) -> list:
+    """Keys in `statuses` with activity since `since`, with the columns the
+    online rules read (`app/utils/online_metrics.py`)."""
+    return db.query(
+        User.username,
+        User.status,
+        User.online_at,
+        User.last_status_change,
+        User.edit_at,
+        User.expire,
+        User.data_limit,
+        User.used_traffic,
+        User.sub_revoked_at,
+        User.on_hold_timeout,
+    ).filter(
+        User.status.in_(statuses),
+        or_(User.online_at >= since,
+            User.last_status_change >= since,
+            User.edit_at >= since),
+    ).all()
+
+
+def get_usernames_active_since(db: Session, since: datetime, statuses) -> List[str]:
+    """Names of keys with traffic since `since` in any status, plus keys in
+    `statuses` edited or re-statused since then."""
+    rows = db.query(User.username).filter(or_(
+        User.online_at >= since,
+        and_(User.status.in_(statuses),
+             or_(User.last_status_change >= since, User.edit_at >= since)),
+    )).all()
+    return [r[0] for r in rows]
+
+
+def count_users_created_since(db: Session, since: datetime) -> int:
+    return int(
+        db.query(func.count(User.id)).filter(User.created_at >= since).scalar() or 0
+    )
 
 
 # ---------------------------------------------------------------------------

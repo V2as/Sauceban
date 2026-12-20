@@ -15,6 +15,12 @@ export const NotificationSchedulerSchema = z.object({
     .or(z.string().transform((v) => parseInt(v, 10))),
   is_enabled: z.boolean(),
   include_users: z.boolean(),
+  include_online: z.boolean(),
+  include_online_keys: z.boolean(),
+  online_interval: z
+    .number()
+    .min(5)
+    .or(z.string().transform((v) => parseInt(v, 10))),
   last_run_at: z.string().nullable().optional(),
   last_status: z.string().nullable().optional(),
   last_status_code: z.number().nullable().optional(),
@@ -36,6 +42,9 @@ export const getSchedulerDefaultValues = (): NotificationSchedulerType => ({
   interval: 60,
   is_enabled: true,
   include_users: true,
+  include_online: false,
+  include_online_keys: false,
+  online_interval: 600,
 });
 
 export const FetchSchedulersQueryKey = "fetch-notification-schedulers-query-key";

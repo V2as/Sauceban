@@ -11,6 +11,7 @@ This is fully additive: if no schedulers are configured, nothing runs.
 import hashlib
 import hmac
 import json
+import time
 from datetime import datetime as dt
 from datetime import timedelta as td
 from typing import Optional, Tuple
@@ -31,6 +32,11 @@ SYNC_JOB_ID = "sync_push_schedulers"
 # tracks the interval currently registered for each scheduler id so we can
 # detect interval changes and reschedule without restarting the whole job.
 _known_intervals: dict = {}
+
+# the online_interval slot (epoch // online_interval) whose `online` block each
+# scheduler has delivered. Slots are counted from the epoch, so every panel
+# with the same online_interval reports at about the same moment.
+_online_slots: dict = {}
 
 
 def _job_id(scheduler_id: int) -> str:
@@ -77,16 +83,29 @@ def run_push(scheduler_id: int) -> None:
         secret_key = sch.secret_key
         include_users = sch.include_users
         name = sch.name
+        include_online = sch.include_online
+        include_online_keys = sch.include_online_keys
+        online_interval = sch.online_interval
+
+    online_slot = None
+    if include_online:
+        slot = int(time.time() // max(online_interval or 1, 1))
+        if _online_slots.get(scheduler_id) != slot:
+            online_slot = slot
 
     payload = collect_metrics(
         include_users=include_users,
         scheduler_id=scheduler_id,
         scheduler_name=name,
+        include_online=online_slot is not None,
+        include_online_keys=include_online_keys,
     )
     success, status_code, error = deliver(webhook_url, secret_key, payload)
 
     if not success:
         logger.warning(f"Push scheduler '{name}' (#{scheduler_id}) failed: {error}")
+    elif online_slot is not None:
+        _online_slots[scheduler_id] = online_slot
 
     with GetDB() as db:
         crud.record_notification_scheduler_run(db, scheduler_id, success, status_code, error)
@@ -115,6 +134,7 @@ def sync_push_schedulers() -> None:
         if sid not in desired:
             scheduler.remove_job(job.id)
             _known_intervals.pop(sid, None)
+            _online_slots.pop(sid, None)
 
     # add new jobs / reschedule changed intervals
     for sid, interval in desired.items():

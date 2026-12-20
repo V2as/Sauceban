@@ -77,6 +77,9 @@ missing/invalid, they return `401`.
   "interval": 60,                   // int >= 5 (seconds)
   "is_enabled": true,               // bool
   "include_users": true,            // bool
+  "include_online": false,          // bool, adds the `online` block
+  "include_online_keys": false,     // bool, online keys map in the block
+  "online_interval": 600,           // int >= 5 (seconds), block cadence
 
   // runtime status (read-only)
   "last_run_at": "2026-06-22T01:00:00",  // ISO datetime | null
@@ -100,6 +103,9 @@ missing/invalid, they return `401`.
 | `interval` | int | optional (def `60`) | optional | `>= 5` (or configured `PUSH_SCHEDULER_MIN_INTERVAL`) |
 | `is_enabled` | bool | optional (def `true`) | optional | — |
 | `include_users` | bool | optional (def `true`) | optional | — |
+| `include_online` | bool | optional (def `false`) | optional | — |
+| `include_online_keys` | bool | optional (def `false`) | optional | has effect only with `include_online` |
+| `online_interval` | int | optional (def `600`) | optional | `>= PUSH_SCHEDULER_MIN_INTERVAL` |
 
 All status fields (`last_*`, `total_runs`, `failed_runs`, timestamps, `id`) are
 **read-only** and ignored if sent in a request body.
@@ -119,6 +125,7 @@ Prefix for all: `BASE_URL/notification`.
 | 4.5 | `DELETE` | `/schedulers/{id}` | Delete a scheduler |
 | 4.6 | `POST` | `/schedulers/{id}/trigger` | Collect & push now (test run) |
 | 4.7 | `GET` | `/metrics/preview` | Preview the JSON payload |
+| 4.8 | `GET` | `/metrics/online` | The online block alone |
 
 Common error responses for all of the above: `401` (unauthenticated), `403`
 (not sudo), `422` (validation error). `{id}` endpoints add `404`.
@@ -156,7 +163,8 @@ curl "$BASE_URL/notification/schedulers" -H "Authorization: Bearer $TOKEN"
 
 Minimal body: `{ "name": "...", "webhook_url": "https://..." }` (other fields
 default to `secret_key=null`, `interval=60`, `is_enabled=true`,
-`include_users=true`).
+`include_users=true`, `include_online=false`, `include_online_keys=false`,
+`online_interval=600`).
 
 **Response `200`:** the created Scheduler object (with `id`).
 
@@ -192,6 +200,7 @@ Send only the fields you want to change. Omitted fields are unchanged.
 - To **enable**: `{ "is_enabled": true }`
 - To **clear the secret**: `{ "secret_key": null }`
 - To **change the target**: `{ "webhook_url": "https://new/url" }`
+- To **add the online block**: `{ "include_online": true, "include_online_keys": true, "online_interval": 600 }`
 
 **Response `200`:** updated Scheduler object. **`404`** if not found, **`422`**
 on invalid values.
@@ -223,7 +232,9 @@ curl -X DELETE "$BASE_URL/notification/schedulers/1" \
 `POST /notification/schedulers/{id}/trigger`
 
 Immediately collects metrics and pushes once, regardless of `is_enabled`.
-Updates the scheduler's status fields. Use for "Test webhook" buttons.
+Updates the scheduler's status fields. Use for "Test webhook" buttons. With
+`include_online` the push always carries the online block, outside the
+`online_interval` cadence.
 
 **Response `200`:**
 
@@ -250,9 +261,34 @@ it to render previews or validate your receiver.
 | Query param | Type | Default |
 |---|---|---|
 | `include_users` | bool | `true` |
+| `include_online` | bool | `false` |
+| `include_online_keys` | bool | `false` |
 
 **Response `200`:** a `PushMetricsPayload` object (see
 [`USAGE-PUSH.md` → The push payload](./USAGE-PUSH.md#the-push-payload)).
+
+---
+
+### 4.8 Online block
+
+`GET /notification/metrics/online?include_keys=false`
+
+The `online` block of the push payload on its own — online keys and users by
+the 10-minute monitor's rules, for a monitor that polls instead of receiving
+pushes. Cached for `PUSH_METRICS_CACHE_TTL` seconds together with the pushes.
+
+| Query param | Type | Default |
+|---|---|---|
+| `include_keys` | bool | `false` |
+
+**Response `200`:** an `OnlineMetrics` object (fields and rules in
+[`USAGE-PUSH.md` → The online block](./USAGE-PUSH.md#the-online-block)); the
+`keys` field is absent unless `include_keys=true`.
+
+```bash
+curl "$BASE_URL/notification/metrics/online?include_keys=true" \
+  -H "Authorization: Bearer $TOKEN"
+```
 
 ---
 
@@ -270,7 +306,11 @@ it to render previews or validate your receiver.
   `X-Webhook-Secret: <secret>` and `X-Signature-256: sha256=<hmac>` (HMAC-SHA256
   of the raw body). Verify against raw bytes (see `USAGE-PUSH.md`).
 - **N webhooks:** create one scheduler per webhook; each is fully independent
-  (own URL, interval, secret, `include_users`).
+  (own URL, interval, secret, `include_users`, online block options).
+- **Online block cadence:** the block rides on the first successful push of
+  every `online_interval`-second slot (slots counted from the Unix epoch) and is
+  retried on the next push if delivery failed. Details in
+  [`USAGE-PUSH.md` → When the block is sent](./USAGE-PUSH.md#when-the-block-is-sent).
 - **Idempotency:** there is no upsert; creating twice yields two rows. Track
   `id` client-side. `name` is **not** unique.
 
@@ -306,10 +346,13 @@ class MarzbanPushClient:
         return self.s.get(f"{self.base}/notification/schedulers/{sid}").json()
 
     def create(self, name, webhook_url, interval=60, secret_key=None,
-               is_enabled=True, include_users=True):
+               is_enabled=True, include_users=True, include_online=False,
+               include_online_keys=False, online_interval=600):
         body = {"name": name, "webhook_url": webhook_url, "interval": interval,
                 "secret_key": secret_key, "is_enabled": is_enabled,
-                "include_users": include_users}
+                "include_users": include_users, "include_online": include_online,
+                "include_online_keys": include_online_keys,
+                "online_interval": online_interval}
         r = self.s.post(f"{self.base}/notification/schedulers", json=body)
         r.raise_for_status()
         return r.json()
@@ -333,9 +376,16 @@ class MarzbanPushClient:
         r.raise_for_status()
         return r.json()
 
-    def preview(self, include_users=True):
+    def preview(self, include_users=True, include_online=False,
+                include_online_keys=False):
         return self.s.get(f"{self.base}/notification/metrics/preview",
-                          params={"include_users": str(include_users).lower()}).json()
+                          params={"include_users": str(include_users).lower(),
+                                  "include_online": str(include_online).lower(),
+                                  "include_online_keys": str(include_online_keys).lower()}).json()
+
+    def online(self, include_keys=False):
+        return self.s.get(f"{self.base}/notification/metrics/online",
+                          params={"include_keys": str(include_keys).lower()}).json()
 
 
 # Example
@@ -359,6 +409,9 @@ export interface NotificationScheduler {
   interval: number;            // >= 5
   is_enabled: boolean;
   include_users: boolean;
+  include_online: boolean;
+  include_online_keys: boolean;
+  online_interval: number;     // >= 5
   last_run_at: string | null;
   last_status: "success" | "failed" | "pending" | null;
   last_status_code: number | null;
@@ -376,6 +429,9 @@ export interface SchedulerCreate {
   interval?: number;           // default 60, min 5
   is_enabled?: boolean;        // default true
   include_users?: boolean;     // default true
+  include_online?: boolean;    // default false
+  include_online_keys?: boolean; // default false
+  online_interval?: number;    // default 600, min 5
 }
 
 export type SchedulerModify = Partial<SchedulerCreate>;
@@ -384,6 +440,20 @@ export interface TriggerResult {
   success: boolean;
   status_code: number | null;
   error: string | null;
+}
+
+export interface OnlineMetrics {
+  measured_at: number;         // unix seconds
+  window_seconds: number;
+  tz: string;
+  day: string;                 // YYYY-MM-DD in tz
+  collected_in_ms: number;
+  keys_online: number;
+  users_online: number;
+  keys_unique_today: number;
+  users_unique_today: number;
+  keys_new_today: number;
+  keys?: Record<string, number>; // only with include_keys / include_online_keys
 }
 ```
 
@@ -399,10 +469,12 @@ marzban cli notification show <id>
 marzban cli notification create --name N --webhook-url URL --interval 5 \
     --secret S --include-users --enabled
 marzban cli notification update <id> --interval 5 --disabled
+marzban cli notification update <id> --include-online --online-keys --online-interval 600
 marzban cli notification enable <id>
 marzban cli notification disable <id>
 marzban cli notification send-now <id>
 marzban cli notification delete <id> -y
+marzban cli notification online --keys
 ```
 
 ---
@@ -415,4 +487,4 @@ marzban cli notification delete <id> -y
 | `401` | Missing/invalid token |
 | `403` | Authenticated but not a sudo admin |
 | `404` | Scheduler id not found |
-| `422` | Validation error (bad `webhook_url`, `interval < 5`, etc.) |
+| `422` | Validation error (bad `webhook_url`, `interval < 5`, `online_interval < 5`, etc.) |

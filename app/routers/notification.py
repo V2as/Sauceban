@@ -10,9 +10,10 @@ from app.models.notification_scheduler import (
     NotificationSchedulerModify,
     NotificationSchedulerResponse,
 )
-from app.models.notification_scheduler import PushMetricsPayload
+from app.models.notification_scheduler import OnlineMetrics, PushMetricsPayload
 from app.utils import responses
 from app.utils.metrics import collect_metrics, render_prometheus_text
+from app.utils.online_metrics import collect_online_metrics
 
 router = APIRouter(
     tags=["Notification Schedulers"],
@@ -125,6 +126,8 @@ def trigger_notification_scheduler(
         scheduler_id=dbscheduler.id,
         scheduler_name=dbscheduler.name,
         use_cache=False,
+        include_online=dbscheduler.include_online,
+        include_online_keys=dbscheduler.include_online_keys,
     )
     success, status_code, error = deliver(
         dbscheduler.webhook_url, dbscheduler.secret_key, payload
@@ -140,7 +143,24 @@ def trigger_notification_scheduler(
 @router.get("/metrics/preview", response_model=PushMetricsPayload)
 def preview_metrics_payload(
     include_users: bool = True,
+    include_online: bool = False,
+    include_online_keys: bool = False,
     admin: Admin = Depends(Admin.check_sudo_admin),
 ):
     """Preview the exact JSON payload that would be pushed to a webhook."""
-    return collect_metrics(include_users=include_users, use_cache=False)
+    return collect_metrics(
+        include_users=include_users,
+        use_cache=False,
+        include_online=include_online,
+        include_online_keys=include_online_keys,
+    )
+
+
+@router.get("/metrics/online", response_model=OnlineMetrics)
+def get_online_metrics(
+    include_keys: bool = False,
+    admin: Admin = Depends(Admin.check_sudo_admin),
+):
+    """Online keys and users by the 10-minute monitor's rules: the `online`
+    block of the push payload, for whoever polls instead of receiving pushes."""
+    return collect_online_metrics(include_keys=include_keys)

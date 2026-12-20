@@ -38,6 +38,14 @@ alembic -c alembic.ini revision --autogenerate -m "..."
 `expires_at` вызывающему, а не фильтрует сама: так снятие истёкших стоит
 лишний запрос только когда есть что снимать.
 
+Миграция `f6a7b8c9d0e1` (идемпотентная, `ADD COLUMN` в
+`notification_schedulers`) — опции блока online: `include_online`,
+`include_online_keys` (выключены у существующих строк), `online_interval`
+(600). Выборки блока — `get_online_candidates`, `get_usernames_active_since`,
+`count_users_created_since`: в `WHERE` зашиты правила
+`app/utils/online_metrics.py` (окно, отслеживаемые статусы, «сегодня»).
+Меняете правило там — меняйте и фильтр здесь.
+
 `get_users_to_review` / `get_on_hold_users_to_review` — выборки для джобы
 статусов: условия, которые она раньше проверяла в Python, перечислены в
 `WHERE`. Меняете логику `review_users.py` — меняйте и фильтр, иначе джоба

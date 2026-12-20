@@ -169,6 +169,15 @@ JOB_SYNC_PUSH_SCHEDULERS_INTERVAL = config("JOB_SYNC_PUSH_SCHEDULERS_INTERVAL", 
 PUSH_METRICS_CACHE_TTL = config("PUSH_METRICS_CACHE_TTL", cast=int, default=2)
 # HTTP timeout (seconds) when delivering a push to a webhook.
 PUSH_WEBHOOK_TIMEOUT = config("PUSH_WEBHOOK_TIMEOUT", cast=int, default=15)
+# The `online` block (online keys/users by the 10-minute monitor's rules).
+# A key is online if its last activity is not older than this (seconds).
+PUSH_ONLINE_WINDOW = config("PUSH_ONLINE_WINDOW", cast=int, default=1200)
+# Calendar day of the "today" counters (IANA name).
+PUSH_ONLINE_TIMEZONE = config("PUSH_ONLINE_TIMEZONE", default="Europe/Moscow")
+# Ceiling on the list of online keys. A bulk edit makes every edited key
+# "online" for the whole window; the cap keeps such a push far below the body
+# size limit of the receiver.
+PUSH_ONLINE_KEYS_LIMIT = config("PUSH_ONLINE_KEYS_LIMIT", cast=int, default=3000)
 
 
 # Traffic-anomaly monitor (detects shared subscriptions)

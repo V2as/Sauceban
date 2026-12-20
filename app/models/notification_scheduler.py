@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Dict, List, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (BaseModel, ConfigDict, Field, field_validator,
+                      model_serializer)
 
 from config import PUSH_SCHEDULER_MIN_INTERVAL
 
@@ -19,6 +20,10 @@ class NotificationSchedulerBase(BaseModel):
     interval: int = Field(default=60, ge=PUSH_SCHEDULER_MIN_INTERVAL)
     is_enabled: bool = True
     include_users: bool = True
+    include_online: bool = False
+    # takes effect only together with include_online
+    include_online_keys: bool = False
+    online_interval: int = Field(default=600, ge=PUSH_SCHEDULER_MIN_INTERVAL)
 
     @field_validator("webhook_url")
     @classmethod
@@ -39,6 +44,9 @@ class NotificationSchedulerCreate(NotificationSchedulerBase):
                 "interval": 60,
                 "is_enabled": True,
                 "include_users": True,
+                "include_online": False,
+                "include_online_keys": False,
+                "online_interval": 600,
             }
         }
     )
@@ -51,6 +59,9 @@ class NotificationSchedulerModify(BaseModel):
     interval: Optional[int] = Field(default=None, ge=PUSH_SCHEDULER_MIN_INTERVAL)
     is_enabled: Optional[bool] = None
     include_users: Optional[bool] = None
+    include_online: Optional[bool] = None
+    include_online_keys: Optional[bool] = None
+    online_interval: Optional[int] = Field(default=None, ge=PUSH_SCHEDULER_MIN_INTERVAL)
 
     @field_validator("webhook_url")
     @classmethod
@@ -142,6 +153,35 @@ class PrometheusSample(BaseModel):
     labels: Dict[str, str] = {}
 
 
+class OnlineMetrics(BaseModel):
+    """Online keys and users of this panel by the rules of the 10-minute
+    monitor (definitions in USAGE-PUSH.md).
+
+    ``keys`` maps each online key to the seconds since its last activity,
+    freshest first. It is capped at ``PUSH_ONLINE_KEYS_LIMIT``: a map shorter
+    than ``keys_online`` was cut.
+    """
+
+    measured_at: int
+    window_seconds: int
+    tz: str
+    day: str
+    collected_in_ms: float = 0.0
+    keys_online: int
+    users_online: int
+    keys_unique_today: int
+    users_unique_today: int
+    keys_new_today: int
+    keys: Optional[Dict[str, int]] = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_keys(self, handler):
+        data = handler(self)
+        if self.keys is None:
+            data.pop("keys", None)
+        return data
+
+
 class PushMetricsPayload(BaseModel):
     schema_version: str = "1.0"
     timestamp: float
@@ -153,3 +193,13 @@ class PushMetricsPayload(BaseModel):
     marzban: MarzbanMetrics
     prometheus: List[PrometheusSample] = []
     users: Optional[List[UserMetric]] = None
+    online: Optional[OnlineMetrics] = None
+
+    # without the block the body stays exactly what receivers already parse:
+    # no `online` key at all, not `"online": null`
+    @model_serializer(mode="wrap")
+    def _omit_absent_online(self, handler):
+        data = handler(self)
+        if self.online is None:
+            data.pop("online", None)
+        return data

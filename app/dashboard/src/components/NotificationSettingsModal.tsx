@@ -138,6 +138,7 @@ const SchedulerForm: SchedulerFormType = ({
   btnLeftAdornment,
 }) => {
   const { t } = useTranslation();
+  const includeOnline = form.watch("include_online");
   return (
     <form onSubmit={form.handleSubmit((v) => mutate(v))}>
       <VStack rowGap={3}>
@@ -218,6 +219,70 @@ const SchedulerForm: SchedulerFormType = ({
             )}
           />
         </HStack>
+        <HStack w="full" justifyContent="space-between">
+          <Controller
+            name="include_online"
+            control={form.control}
+            render={({ field }) => (
+              <FormControl display="flex" alignItems="center">
+                <Switch
+                  colorScheme="primary"
+                  isChecked={!!field.value}
+                  onChange={(e) => field.onChange(e.target.checked)}
+                />
+                <FormLabel mb="0" ml="2" fontSize="sm">
+                  {t("notifications.includeOnline")}
+                </FormLabel>
+              </FormControl>
+            )}
+          />
+          <Controller
+            name="include_online_keys"
+            control={form.control}
+            render={({ field }) => (
+              <FormControl
+                display="flex"
+                alignItems="center"
+                justifyContent="flex-end"
+                isDisabled={!includeOnline}
+              >
+                <Switch
+                  colorScheme="primary"
+                  isChecked={!!field.value}
+                  onChange={(e) => field.onChange(e.target.checked)}
+                />
+                <FormLabel mb="0" ml="2" fontSize="sm">
+                  {t("notifications.includeOnlineKeys")}
+                </FormLabel>
+              </FormControl>
+            )}
+          />
+        </HStack>
+        {includeOnline && (
+          <Controller
+            name="online_interval"
+            control={form.control}
+            render={({ field }) => (
+              <FormControl>
+                <FormLabel>{t("notifications.onlineInterval")}</FormLabel>
+                <CustomInput
+                  size="sm"
+                  type="number"
+                  placeholder="600"
+                  endAdornment="s"
+                  name={field.name}
+                  value={String(field.value ?? "")}
+                  // the stepper reports a string, the inner field a DOM event
+                  onChange={(v: any) =>
+                    field.onChange(typeof v === "string" ? v : v?.target?.value)
+                  }
+                  onBlur={field.onBlur}
+                  error={form.formState?.errors?.online_interval?.message}
+                />
+              </FormControl>
+            )}
+          />
+        )}
         <HStack w="full" justifyContent="space-between" pt={2}>
           <Box>{btnLeftAdornment}</Box>
           <Button

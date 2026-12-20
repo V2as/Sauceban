@@ -24,6 +24,7 @@ from app.models.notification_scheduler import (MarzbanMetrics,
                                                PushMetricsPayload,
                                                ServerMetrics, UserMetric)
 from app.models.user import UserStatus
+from app.utils.online_metrics import collect_online_metrics
 from app.utils.system import cpu_usage, memory_usage, realtime_bandwidth
 from config import PUSH_METRICS_CACHE_TTL
 
@@ -249,50 +250,56 @@ def _build_prometheus_samples(server: ServerMetrics, marzban: MarzbanMetrics) ->
 def collect_metrics(include_users: bool = True,
                     scheduler_id: Optional[int] = None,
                     scheduler_name: Optional[str] = None,
-                    use_cache: bool = True) -> PushMetricsPayload:
+                    use_cache: bool = True,
+                    include_online: bool = False,
+                    include_online_keys: bool = False) -> PushMetricsPayload:
     """Collect a full metrics snapshot.
 
     A snapshot is cached for ``PUSH_METRICS_CACHE_TTL`` seconds (keyed by
     ``include_users``) so simultaneous schedulers reuse the same collection.
-    The scheduler id/name are stamped on the (copied) payload afterwards.
+    The scheduler id/name and the optional ``online`` block (cached on its
+    own) are put on the (copied) payload afterwards.
     """
     cache_key = bool(include_users)
     now = time.time()
+    payload = None
 
     if use_cache:
         with _cache_lock:
             cached = _snapshot_cache.get(cache_key)
             if cached and cached[0] > now:
                 payload = cached[1].model_copy(deep=True)
-                payload.scheduler_id = scheduler_id
-                payload.scheduler_name = scheduler_name
-                return payload
 
-    started = time.perf_counter()
-    server = _collect_server_metrics()
-    with GetDB() as db:
-        marzban = _collect_marzban_metrics(db)
-        users = _collect_users(db) if include_users else None
-    samples = _build_prometheus_samples(server, marzban)
-    collected_in_ms = round((time.perf_counter() - started) * 1000, 2)
+    if payload is None:
+        started = time.perf_counter()
+        server = _collect_server_metrics()
+        with GetDB() as db:
+            marzban = _collect_marzban_metrics(db)
+            users = _collect_users(db) if include_users else None
+        samples = _build_prometheus_samples(server, marzban)
+        collected_in_ms = round((time.perf_counter() - started) * 1000, 2)
 
-    payload = PushMetricsPayload(
-        timestamp=now,
-        collected_in_ms=collected_in_ms,
-        instance=server.hostname,
-        scheduler_id=scheduler_id,
-        scheduler_name=scheduler_name,
-        server=server,
-        marzban=marzban,
-        prometheus=samples,
-        users=users,
-    )
+        payload = PushMetricsPayload(
+            timestamp=now,
+            collected_in_ms=collected_in_ms,
+            instance=server.hostname,
+            server=server,
+            marzban=marzban,
+            prometheus=samples,
+            users=users,
+        )
 
-    if use_cache and PUSH_METRICS_CACHE_TTL > 0:
-        with _cache_lock:
-            _snapshot_cache[cache_key] = (now + PUSH_METRICS_CACHE_TTL,
-                                          payload.model_copy(deep=True))
+        if use_cache and PUSH_METRICS_CACHE_TTL > 0:
+            with _cache_lock:
+                _snapshot_cache[cache_key] = (now + PUSH_METRICS_CACHE_TTL,
+                                              payload.model_copy(deep=True))
 
+    payload.scheduler_id = scheduler_id
+    payload.scheduler_name = scheduler_name
+    if include_online:
+        payload.online = collect_online_metrics(
+            include_keys=include_online_keys, use_cache=use_cache
+        )
     return payload
 
 

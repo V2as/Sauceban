@@ -2,7 +2,9 @@
 
 Точка входа: корневой `marzban-cli.py` (Typer). Подкоманды — модули в
 `cli/`. Для Sauce добавлены management push-scheduler'ов
-(`cli/notification.py`): create/list/update/delete/test deliver — и
+(`cli/notification.py`): create/list/update/delete/test deliver, блок
+`online` (`--include-online`, `--online-keys`, `--online-interval`, команда
+`online [--keys]`) — и
 мониторинг аномалий (`cli/anomaly.py`): settings/configure/enable/disable/
 report + CRUD вебхуков (включая авто-замедление нарушителей — флаги
 `--throttle*` у `configure`).
@@ -19,3 +21,6 @@ CLI ходит в ту же БД/логику, что и API; это не отд
 поэтому `anomaly report` и `anomaly send-now` из CLI видят пустое окно.
 Настройки править из CLI можно, живую картину смотреть — только через API
 или дашборд.
+
+`notification online` такого ограничения не имеет: блок считается прямо из
+БД, память процесса панели ему не нужна.

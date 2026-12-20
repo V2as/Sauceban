@@ -377,6 +377,11 @@ class NotificationScheduler(Base):
     is_enabled = Column(Boolean, nullable=False, default=True, server_default="1")
     # whether to include the full users list (with per-user traffic) in the payload
     include_users = Column(Boolean, nullable=False, default=True, server_default="1")
+    # the `online` block: counters, optionally the map of online keys; it rides
+    # on the first successful push of every `online_interval`-second slot
+    include_online = Column(Boolean, nullable=False, default=False, server_default="0")
+    include_online_keys = Column(Boolean, nullable=False, default=False, server_default="0")
+    online_interval = Column(Integer, nullable=False, default=600, server_default=text("600"))
 
     # runtime status bookkeeping
     last_run_at = Column(DateTime, nullable=True, default=None)

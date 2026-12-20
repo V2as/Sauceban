@@ -45,6 +45,7 @@ python marzban-cli.py --help                   # CLI
 | Telegram-бот | `app/telegram/USAGE.md` |
 | CLI | `cli/USAGE.md` |
 | Push-метрики (контракт для приёмника) | `USAGE-PUSH.md` |
+| Онлайн ключей/пользователей по правилам 10-минутного монитора (блок `online`) | `USAGE-PUSH.md` → The online block |
 | Push-метрики (management API) | `USAGE-ADD-PUSH.md` |
 | Мониторинг аномалий трафика (детектор + push) | `USAGE-ANOMALY.md` |
 | Лимиты канала (`tc` на пользователя, `nft` на каждый адрес) | `USAGE-BLACKLIST.md` |

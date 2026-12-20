@@ -19,6 +19,10 @@
 Push management API подробно — корневой `USAGE-ADD-PUSH.md`, API аномалий —
 `USAGE-ANOMALY.md`.
 
+`GET /api/notification/metrics/online` (sudo) — блок `online` без push'а,
+для монитора, который опрашивает панели. Кэш общий с push'ами
+(`PUSH_METRICS_CACHE_TTL`); `preview` и `trigger` считают заново.
+
 `/api/anomaly/*` требует sudo-админа. `GET /report` — read-only: не двигает
 счётчики подряд-срабатываний и cooldown'ы, поэтому его можно опрашивать не
 влияя на то, что уйдёт в вебхуки.
